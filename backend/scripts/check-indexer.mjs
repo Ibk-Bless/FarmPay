@@ -46,6 +46,7 @@ const order = (id, buyer, farmer, arbiter, status = 'Funded') => ({
 
 // ---------- a fake chain, with events and pages of 2 ----------
 class FakeChain {
+  contractId = 'C-FIRST'
   orders = new Map()
   ledger = 1000
   oldest = 900
@@ -238,6 +239,54 @@ await check('a contract that is not the escrow fails at once instead of probing 
   chain.wrongContract = false
   await ix.syncOnce()
   eq(ix.index.count(), 3, 'indexes normally once the contract answers')
+})
+
+await check('a redeployed contract replaces the old one\'s orders instead of mixing with them', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'farmpay-index-'))
+  try {
+    const file = join(dir, 'index.sqlite')
+    const first = indexer(seeded(), new OrderIndex(file))
+    await first.syncOnce()
+    first.index.close()
+
+    // Same database, new deployment: ids start again at 1, with different parties.
+    const next = new FakeChain()
+    next.contractId = 'C-SECOND'
+    next.ledger = 50
+    next.oldest = 1
+    next.add(order(1, DAN, CARA, STRANGER))
+    const logs = []
+    const second = indexer(next, new OrderIndex(file), (m) => logs.push(m))
+    await second.syncOnce()
+    eq(second.index.count(), 1, 'only the new contract\'s order')
+    eq(ids(second.index.ordersFor(ALICE, 100)), [], 'the old buyer has none')
+    eq(second.index.ordersFor(DAN, 100).map((o) => [o.id, o.role]), [['1', 'buyer']], 'the new buyer sees theirs')
+    eq(second.indexedLedger, next.ledger, 'the old ledger position is forgotten')
+    if (!logs.some((m) => m.includes('dropped 3 orders'))) throw new Error('the rebuild was not logged')
+    second.index.close()
+
+    // A restart on the same contract keeps what is there.
+    next.getOrderCalls.length = 0
+    next.events = []
+    const third = indexer(next, new OrderIndex(file))
+    await third.syncOnce()
+    eq([third.index.count(), next.getOrderCalls], [1, [1, 2]], 'nothing dropped on restart')
+    third.index.close()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+await check('a mistyped contract id does not throw away a good index', async () => {
+  const chain = seeded()
+  const db = new OrderIndex()
+  await indexer(chain, db).syncOnce()
+
+  const typo = new FakeChain()
+  typo.contractId = 'C-TYPO'
+  typo.wrongContract = true
+  await indexer(typo, db).syncOnce().then(() => { throw new Error('should have failed') }, () => {})
+  eq(db.count(), 3, 'orders kept')
 })
 
 await check('a network failure is retried, and a missed change is not forgotten', async () => {

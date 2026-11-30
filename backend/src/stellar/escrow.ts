@@ -156,7 +156,7 @@ export class EscrowService {
   constructor(
     rpcUrl: string,
     private networkPassphrase: string,
-    private contractId: string,
+    readonly contractId: string,
     options: EscrowOptions = {},
   ) {
     this.timeoutMs = options.timeoutMs ?? 10_000

@@ -9,6 +9,8 @@ export type IndexedOrder = Order & { role: Role }
 /** Orders in these states can never change again, so they never need re-reading. */
 const TERMINAL: OrderStatus[] = ['Released', 'Refunded', 'Resolved']
 
+const CONTRACT_KEY = 'contract_id'
+
 /**
  * A local, rebuildable copy of every order, so "which orders am I part of?" doesn't need a
  * chain scan. The contract stays the source of truth: delete the database and the indexer
@@ -35,6 +37,27 @@ export class OrderIndex {
       CREATE INDEX IF NOT EXISTS orders_arbiter ON orders (arbiter);
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `)
+  }
+
+  /**
+   * Ties the index to one contract. Order ids restart at 1 on every deployment, so rows from
+   * another contract would be listed as if they were this one's: they are dropped, and the
+   * indexer rebuilds from the chain. An index from before this was recorded is rebuilt too.
+   * Returns how many orders were dropped.
+   */
+  useContract(contractId: string): number {
+    if (this.getMeta(CONTRACT_KEY) === contractId) return 0
+    const dropped = this.count()
+    this.db.exec('BEGIN')
+    try {
+      this.db.exec('DELETE FROM orders; DELETE FROM meta')
+      this.setMeta(CONTRACT_KEY, contractId)
+      this.db.exec('COMMIT')
+    } catch (err) {
+      this.db.exec('ROLLBACK')
+      throw err
+    }
+    return dropped
   }
 
   /** Inserts the order, or replaces it with its newer state. */

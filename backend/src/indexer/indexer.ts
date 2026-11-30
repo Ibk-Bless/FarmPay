@@ -13,6 +13,8 @@ export interface EventPage {
 
 /** What the indexer needs from the chain. `EscrowService` implements it. */
 export interface Chain {
+  /** The escrow being read. */
+  readonly contractId: string
   /** The order as it is now, or throws an `EscrowError` with code ORDER_NOT_FOUND. */
   getOrder(id: bigint): Promise<Order>
   /** The newest ledger, and the oldest one the RPC still keeps events for. */
@@ -113,6 +115,9 @@ export class Indexer {
   /** Reads the world once: unfinished orders, then any orders created while we were away. */
   private async initialise(): Promise<void> {
     await this.assertEscrow()
+    // Only once the contract has proved itself, so a mistyped id does not throw away a good index.
+    const dropped = this.index.useContract(this.chain.contractId)
+    if (dropped > 0) this.options.log?.(`index was built from another contract; dropped ${dropped} orders to rebuild`)
     const { latest, oldest } = await this.chain.ledgerRange()
     const saved = this.index.getMeta(LEDGER_KEY)
     // Events are replayed from here. Fixed *before* reading orders, so a change that lands while
