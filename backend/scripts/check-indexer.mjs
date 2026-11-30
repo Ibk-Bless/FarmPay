@@ -51,11 +51,14 @@ class FakeChain {
   oldest = 900
   events = []
   getOrderCalls = []
+  probes = 0
   eventRequests = []
   down = false
   /** Reads of single orders fail, while the event feed keeps working. */
   readsDown = false
   unreadable = new Set()
+  /** Set to make every read fail this way, like a contract id that points at the wrong thing. */
+  wrongContract = false
   PAGE = 2
 
   add(o) { this.orders.set(BigInt(o.id), { ...o }); this.emit(o.id) }
@@ -63,8 +66,15 @@ class FakeChain {
   emit(id) { this.events.push({ ledger: ++this.ledger, id: BigInt(id) }) }
 
   async getOrder(id) {
-    this.getOrderCalls.push(Number(id))
+    // The start-up probe asks for the largest u64; it is not one of the orders being read.
+    if (id === 2n ** 64n - 1n) this.probes++
+    else this.getOrderCalls.push(Number(id))
     if (this.down || this.readsDown) throw new EscrowError('RPC_UNAVAILABLE', 'down', 503)
+    if (this.wrongContract) {
+      // A real one stops the check here rather than letting it hang.
+      if (this.getOrderCalls.length > 50) throw new Error('runaway: still probing for orders')
+      throw new EscrowError('SIMULATION_FAILED', 'HostError: Error(Storage, MissingValue)\nEvent log: ...', 502)
+    }
     if (this.unreadable.has(Number(id))) throw new EscrowError('SIMULATION_FAILED', 'storage expired', 502)
     const found = this.orders.get(id)
     if (!found) throw new EscrowError('ORDER_NOT_FOUND', 'none', 404)
@@ -211,6 +221,23 @@ await check('one unreadable order does not block the others', async () => {
   eq(ix.index.count(), 2, 'readable orders indexed')
   eq(ix.synced, true, 'synced')
   if (!logs.some((m) => m.includes('skipping order 2'))) throw new Error('the skip was not logged')
+})
+
+await check('a contract that is not the escrow fails at once instead of probing forever', async () => {
+  const chain = seeded()
+  chain.wrongContract = true
+  const ix = indexer(chain)
+  const failure = await ix.syncOnce().then(() => 'no error', (err) => err.message)
+  if (!failure.includes('check ESCROW_CONTRACT_ID')) throw new Error(`unhelpful failure: ${failure}`)
+  if (!failure.includes('Error(Storage, MissingValue)') || failure.includes('Event log')) {
+    throw new Error(`expected only the first line of the reason: ${failure}`)
+  }
+  eq([chain.probes, chain.getOrderCalls], [1, []], 'one probe, no search for orders')
+  eq(ix.synced, false, 'not synced')
+
+  chain.wrongContract = false
+  await ix.syncOnce()
+  eq(ix.index.count(), 3, 'indexes normally once the contract answers')
 })
 
 await check('a network failure is retried, and a missed change is not forgotten', async () => {
