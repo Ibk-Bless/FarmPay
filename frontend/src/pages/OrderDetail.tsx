@@ -161,10 +161,11 @@ export default function OrderDetail() {
 
   return (
     <Shell>
-      <div className="flex items-start justify-between gap-4">
-        <div>
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0">
           <p className="text-sm text-gray-500">Order #{order.id}</p>
-          <h1 className="text-3xl font-bold text-gray-900">{formatUsdc(order.amount)}</h1>
+          {/* A very long amount may break anywhere rather than push the page sideways. */}
+          <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 [overflow-wrap:anywhere]">{formatUsdc(order.amount)}</h1>
         </div>
         <button onClick={copyLink} className="inline-flex items-center gap-2 text-sm text-gray-600 hover:text-green-800">
           <Copy className="h-4 w-4" />
@@ -321,8 +322,9 @@ function StatusTrack({ status }: { status: OrderStatus }) {
   const reached = HAPPY_PATH.indexOf(detour ? detour.after : status)
   const steps = detour ? [...HAPPY_PATH.slice(0, reached + 1), status] : HAPPY_PATH
 
+  // A column on a phone: wrapped across lines, the connectors would be left dangling.
   return (
-    <ol className="mt-6 flex flex-wrap items-center gap-2 text-sm">
+    <ol className="mt-6 flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 text-sm">
       {steps.map((s, i) => {
         const done = detour ? true : i <= reached
         const icon =
@@ -331,7 +333,7 @@ function StatusTrack({ status }: { status: OrderStatus }) {
           : <Circle className="h-5 w-5 text-gray-300" />
         return (
           <li key={s} className="flex items-center gap-2">
-            {i > 0 && <span className="w-6 h-px bg-gray-300" />}
+            {i > 0 && <span className="hidden sm:block w-6 h-px bg-gray-300" />}
             {icon}
             <span className={done ? 'text-gray-900 font-medium' : 'text-gray-500'}>{s}</span>
           </li>
@@ -359,7 +361,7 @@ function ActionButton({
   }[variant]
   return (
     <button onClick={onClick} disabled={disabled}
-      className={`${styles} px-5 py-2.5 rounded-lg font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed`}>
+      className={`${styles} w-full sm:w-auto px-5 py-2.5 rounded-lg font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed`}>
       {children}
     </button>
   )

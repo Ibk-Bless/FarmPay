@@ -15,7 +15,7 @@ export default function AppHeader() {
           <Link to="/orders" className="whitespace-nowrap text-gray-700 hover:text-green-700">
             My orders
           </Link>
-          <Link to="/order/create" className="hidden sm:inline whitespace-nowrap text-gray-700 hover:text-green-700">
+          <Link to="/order/create" className="whitespace-nowrap text-gray-700 hover:text-green-700">
             New order
           </Link>
           <WalletButton />
