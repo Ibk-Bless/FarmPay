@@ -91,6 +91,19 @@ npm run build
 
 Serve `frontend/dist/` from any static host. Route `/api` to the backend, either through a reverse proxy or your host's rewrite rules.
 
+### Security headers
+
+Have your host send the headers in [`frontend/security-headers.conf`](../frontend/security-headers.conf). The Docker image already does. If your host can't set response headers, it can't stop other sites from framing the app.
+
+| Header | What it does |
+|---|---|
+| `Content-Security-Policy` | Only the app's own origin may supply scripts, styles, images and API responses, and no site may put the app in a frame (`frame-ancestors 'none'`), which blocks clickjacking |
+| `X-Frame-Options: DENY` | The same framing rule for older browsers |
+| `X-Content-Type-Options: nosniff` | Files are only treated as the type the server says they are |
+| `Referrer-Policy: no-referrer` | Sites the app links to don't learn which page the visitor came from |
+
+If you serve the API from another origin or add a third-party script or font, add it to the policy. HTTPS is handled in front of the app, so set `Strict-Transport-Security` there once the site is HTTPS only.
+
 ## Docker
 
 `docker compose up --build` runs the backend and the frontend without installing Node, and serves the app on http://localhost:3000. The frontend container (nginx) serves the built app and forwards `/api` to the backend, so the browser talks to one address.
@@ -104,7 +117,7 @@ Put settings in a `.env` file next to `docker-compose.yml` instead if you prefer
 - The order index lives in the `index` volume, so it survives restarts. `docker compose down -v` deletes it; it is rebuilt from the chain.
 - The backend runs as an unprivileged user and has a health check on `/api/health`; the frontend only starts once it is healthy.
 - `STELLAR_NETWORK_PASSPHRASE` is also baked into the frontend at build time, so rebuild (`--build`) after changing it. Behind your own TLS-terminating proxy, publish the frontend's port 8080 and set `CORS_ORIGIN` to your public address.
-- CI builds the images and checks that the proxied API answers.
+- CI builds the images, checks that the proxied API answers, and checks that every kind of response carries the [security headers](#security-headers).
 
 ### Hosting the interactive demo
 

@@ -34,6 +34,8 @@ export function createApp({
 }: AppOptions = {}): Express {
   const app = express()
   app.set('trust proxy', trustProxy)
+  // No need to advertise what the server is built with.
+  app.disable('x-powered-by')
 
   app.use(requestId(logRequests))
   app.use(

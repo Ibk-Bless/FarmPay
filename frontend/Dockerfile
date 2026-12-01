@@ -14,6 +14,8 @@ RUN npm run build
 
 FROM nginxinc/nginx-unprivileged:1-alpine
 COPY nginx.conf /etc/nginx/conf.d/default.conf
+# Outside conf.d, which nginx loads on its own; nginx.conf includes this where it is needed.
+COPY security-headers.conf /etc/nginx/farmpay/security-headers.conf
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s CMD wget -qO /dev/null http://127.0.0.1:8080/ || exit 1
