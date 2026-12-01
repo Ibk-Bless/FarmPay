@@ -43,7 +43,7 @@ Every response includes an `X-Request-Id` header (also exposed to browsers throu
 }
 ```
 
-`index` is `null` when no contract is configured. `synced` is `false` until the order index has finished its first pass; `lastError` appears while it is retrying after a network problem.
+`index` is `null` when no contract is configured. `synced` is `false` until the order index has finished its first pass; `lastError` appears while it is retrying, after a network problem or because `ESCROW_CONTRACT_ID` is not a FarmPay escrow.
 
 ### Create order
 

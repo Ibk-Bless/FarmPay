@@ -165,4 +165,5 @@ FarmPay/
 | `rustup target` errors when building | `rustup target add wasm32v1-none` |
 | "Can't reach the FarmPay server" in the app | The backend isn't running, or the frontend isn't proxying `/api` to it. Start it with `cd backend && npm run dev` and check `curl localhost:4000/api/health` |
 | "The FarmPay server sent an unexpected response" | `/api` is returning HTML, not JSON. In production, put the `/api` rule before the single-page-app catch-all (see [DEPLOYMENT.md](DEPLOYMENT.md)) |
-| Testnet was reset and the contract is gone | Testnet is wiped periodically. Re-run `./setup.sh` |
+| Testnet was reset and the contract is gone | Testnet is wiped periodically. Re-run `./setup.sh`, then restart the backend; the order index rebuilds itself for the new contract |
+| `/api/health` shows `check ESCROW_CONTRACT_ID` | The id in `backend/.env` is mistyped, belongs to another contract, or was removed by a testnet reset. Fix it or re-run `./setup.sh` |

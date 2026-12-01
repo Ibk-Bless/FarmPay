@@ -58,6 +58,8 @@ Environment variables:
 - **It is a cache, not a source of truth.** Delete the file and it rebuilds itself from the chain: it re-reads unfinished orders, then reads order 1, 2, 3 and so on until there isn't one. Back it up if you like, but you never have to.
 - **It survives downtime.** The RPC only keeps events for about 7 days. Because every start re-reads unfinished orders directly, a server that was down for longer loses nothing.
 - **Events only trigger a re-read.** When an event says an order changed, the order is read again from the contract, so a duplicate or out-of-order event is harmless.
+- **It belongs to one contract.** Order ids restart at 1 on every deployment, so when `ESCROW_CONTRACT_ID` changes, the stored orders are dropped and rebuilt from the new contract. (An index created before this was recorded is rebuilt once.)
+- **A wrong contract is reported.** Before reading orders, the index checks that the contract answers like a FarmPay escrow. If it doesn't (a mistyped id, another contract, or one removed by a testnet reset), nothing is dropped, `/api/health` shows `synced: false` with a `lastError` naming `ESCROW_CONTRACT_ID`, and it tries again with a growing delay.
 - **Failures are contained.** A network problem is retried with a growing delay (up to a minute); an order the contract refuses to read for a lasting reason (for example its storage expired) is logged and skipped so it can't block the rest.
 - **Check on it** with `GET /api/health`: `index.synced`, `index.indexedLedger` and `index.orders`.
 

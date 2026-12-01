@@ -13,6 +13,8 @@ export interface EventPage {
 
 /** What the indexer needs from the chain. `EscrowService` implements it. */
 export interface Chain {
+  /** The escrow being read. */
+  readonly contractId: string
   /** The order as it is now, or throws an `EscrowError` with code ORDER_NOT_FOUND. */
   getOrder(id: bigint): Promise<Order>
   /** The newest ledger, and the oldest one the RPC still keeps events for. */
@@ -30,6 +32,8 @@ export interface IndexerOptions {
 
 const MAX_PAGES_PER_POLL = 100
 const MAX_BACKOFF_MS = 60_000
+/** Ids start at 1 and go up by one, so no escrow will ever hold an order with the largest u64. */
+const IMPOSSIBLE_ID = 2n ** 64n - 1n
 const LEDGER_KEY = 'indexed_ledger'
 
 /**
@@ -110,6 +114,11 @@ export class Indexer {
 
   /** Reads the world once: unfinished orders, then any orders created while we were away. */
   private async initialise(): Promise<void> {
+    await this.assertEscrow()
+    // Only once the contract has proved itself, so a mistyped id does not throw away a good index.
+    const dropped = this.index.useContract(this.chain.contractId)
+    // Also true once for an index created before the contract id was recorded.
+    if (dropped > 0) this.options.log?.(`index is not recorded as this contract's; dropped ${dropped} orders to rebuild`)
     const { latest, oldest } = await this.chain.ledgerRange()
     const saved = this.index.getMeta(LEDGER_KEY)
     // Events are replayed from here. Fixed *before* reading orders, so a change that lands while
@@ -125,6 +134,24 @@ export class Indexer {
     if (!saved) this.index.setMeta(LEDGER_KEY, String(this.resumeLedger))
     this.initialised = true
     this.options.log?.(`index ready: ${this.index.count()} orders, following events from ledger ${this.resumeLedger}`)
+  }
+
+  /**
+   * Checks that the configured contract answers like a FarmPay escrow, which means saying
+   * "no such order" for an id that cannot exist. A mistyped contract id, some other contract, or
+   * one wiped by a testnet reset fails *every* read differently. Without this check the search
+   * for new orders below would never reach its end.
+   */
+  private async assertEscrow(): Promise<void> {
+    try {
+      await this.chain.getOrder(IMPOSSIBLE_ID)
+    } catch (err) {
+      if (!(err instanceof EscrowError)) throw err
+      if (err.code === 'ORDER_NOT_FOUND') return
+      if (isTransient(err)) throw err
+      throw notAnEscrow(err.message.split('\n')[0])
+    }
+    throw notAnEscrow('it returned an order that cannot exist')
   }
 
   private async pollEvents(): Promise<void> {
@@ -165,7 +192,7 @@ export class Indexer {
       return 'found'
     } catch (err) {
       if (err instanceof EscrowError && err.code === 'ORDER_NOT_FOUND') return 'missing'
-      if (err instanceof EscrowError && err.code !== 'RPC_UNAVAILABLE' && err.code !== 'RPC_TIMEOUT') {
+      if (err instanceof EscrowError && !isTransient(err)) {
         this.options.log?.(`skipping order ${id}: ${err.code}`)
         return 'skipped'
       }
@@ -175,3 +202,9 @@ export class Indexer {
     }
   }
 }
+
+/** Network trouble: worth trying again, and says nothing about the order or the contract. */
+const isTransient = (err: EscrowError) => err.code === 'RPC_UNAVAILABLE' || err.code === 'RPC_TIMEOUT'
+
+const notAnEscrow = (reason: string) =>
+  new Error(`the contract does not answer like a FarmPay escrow; check ESCROW_CONTRACT_ID (${reason})`)
