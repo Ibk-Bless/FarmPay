@@ -117,7 +117,8 @@ export class Indexer {
     await this.assertEscrow()
     // Only once the contract has proved itself, so a mistyped id does not throw away a good index.
     const dropped = this.index.useContract(this.chain.contractId)
-    if (dropped > 0) this.options.log?.(`index was built from another contract; dropped ${dropped} orders to rebuild`)
+    // Also true once for an index created before the contract id was recorded.
+    if (dropped > 0) this.options.log?.(`index is not recorded as this contract's; dropped ${dropped} orders to rebuild`)
     const { latest, oldest } = await this.chain.ledgerRange()
     const saved = this.index.getMeta(LEDGER_KEY)
     // Events are replayed from here. Fixed *before* reading orders, so a change that lands while
