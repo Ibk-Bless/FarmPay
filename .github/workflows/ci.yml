@@ -128,6 +128,19 @@ jobs:
           curl -fsS http://localhost:3000/api/health | grep -q '"status":"ok"'
           curl -fsS http://localhost:3000/order/1 | grep -q '<div id="root">'
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/api/nope)" = 404
+      # Checked on a page, a client route, an asset, an error and the proxied API: nginx silently
+      # drops inherited headers in any block that adds its own
+      - name: Security headers are on every kind of response
+        run: |
+          asset=$(curl -fsS http://localhost:3000/ | grep -o '/assets/[^"]*\.js' | head -1)
+          test -n "$asset"
+          for path in / /order/1 "$asset" /assets/missing.js /api/health /api/nope; do
+            headers=$(curl -s -D - -o /dev/null "http://localhost:3000$path")
+            for expected in "content-security-policy: .*frame-ancestors 'none'" 'x-frame-options: DENY' \
+              'x-content-type-options: nosniff' 'referrer-policy: no-referrer'; do
+              echo "$headers" | grep -qi "^$expected" || { echo "$path is missing $expected"; exit 1; }
+            done
+          done
       - name: Logs
         if: failure()
         run: docker compose logs
