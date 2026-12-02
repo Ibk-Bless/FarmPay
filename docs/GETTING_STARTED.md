@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- [Node.js](https://nodejs.org/) 22+
+- [Node.js](https://nodejs.org/) 22.13 or newer (the backend uses Node's built-in SQLite, which older versions don't have)
 - [Rust](https://rustup.rs/) with the `wasm32v1-none` target (`rustup target add wasm32v1-none`)
 - [Stellar CLI](https://developers.stellar.org/docs/tools/cli)
 
@@ -158,6 +158,8 @@ FarmPay/
 
 | Symptom | Fix |
 |---|---|
+| `No such built-in module: node:sqlite` when the backend starts | Your Node.js is older than 22.13. Check with `node -v` and install a newer one. `./setup.sh` checks this up front |
+| `./setup.sh` stops with ✗ and a step name | The lines under it are what that command printed. Fix the cause and run it again; it is safe to repeat. A busy testnet faucet is the most common cause: wait a minute |
 | `stellar` says "rpc-url is used but network passphrase is missing" | You ran it inside `backend/`. The Stellar CLI reads a `.env` file in the current directory, and `backend/.env` sets `STELLAR_RPC_URL`. Run `stellar` from the repository root instead |
 | `ACCOUNT_NOT_FOUND` from the API | The signer's account isn't funded on testnet. Run `stellar keys fund <name> --network testnet` |
 | `order endpoints are disabled` on startup | `ESCROW_CONTRACT_ID` is empty in `backend/.env`. Run `./setup.sh` |

@@ -55,6 +55,8 @@ Use the [issue templates](https://github.com/Ibk-Bless/FarmPay/issues/new/choose
 
 See [GETTING_STARTED.md](docs/GETTING_STARTED.md) for detailed setup instructions.
 
+If you change `setup.sh`, run `./scripts/check-setup.sh`. It runs a copy of the script against stand-in commands, so it needs no network and never touches your Stellar accounts or `backend/.env`, and CI runs it too.
+
 ## Code Style
 
 ### TypeScript/JavaScript
