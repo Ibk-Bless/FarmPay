@@ -64,6 +64,22 @@ const CONTRACT_ERRORS: Record<number, { code: string; status: number }> = {
   8: { code: 'INVALID_SPLIT', status: 400 },
 }
 
+// What the escrow's token (a Stellar asset contract) reports when a payment cannot happen. These
+// numbers belong to that contract, not the escrow. The escrow's own errors stop below 10 (a test
+// checks this), so the two sets never overlap.
+const TOKEN_ERRORS: Record<number, { code: string; status: number; message: string }> = {
+  10: {
+    code: 'INSUFFICIENT_USDC',
+    status: 409,
+    message: 'The paying account does not hold enough USDC for this.',
+  },
+  13: {
+    code: 'NO_USDC_TRUSTLINE',
+    status: 409,
+    message: 'An account in this order cannot hold USDC yet: it needs a USDC trustline. Add it in the wallet, then try again.',
+  },
+}
+
 // What the network says when it refuses a transaction, in terms a user can act on.
 // Keys are Stellar transaction result codes.
 const SUBMIT_ERRORS: Record<string, { code: string; status: number; message: string }> = {
@@ -238,7 +254,15 @@ export class EscrowService {
    */
   async getBalance(account: string): Promise<string> {
     this.tokenId ??= addressOf(await this.read(this.contract, 'token', []))
-    const raw = await this.read(new Contract(this.tokenId), 'balance', [address(account)])
+    let raw
+    try {
+      raw = await this.read(new Contract(this.tokenId), 'balance', [address(account)])
+    } catch (err) {
+      // The token has no balance to report for an account that cannot hold it (no trustline, or no
+      // such account), which for the app is the same as holding none.
+      if (err instanceof EscrowError && err.code === 'NO_USDC_TRUSTLINE') return '0'
+      throw err
+    }
     return formatUsdc(BigInt(raw as bigint))
   }
 
@@ -428,6 +452,8 @@ export function contractError(message: string): EscrowError {
   const match = /Error\(Contract, #(\d+)\)/.exec(message)
   const known = match ? CONTRACT_ERRORS[Number(match[1])] : undefined
   if (known) return new EscrowError(known.code, message, known.status)
+  const token = match ? TOKEN_ERRORS[Number(match[1])] : undefined
+  if (token) return new EscrowError(token.code, token.message, token.status)
   if (message.includes('Error(Auth')) return new EscrowError('UNAUTHORIZED', message, 403)
   return new EscrowError('SIMULATION_FAILED', message, 502)
 }

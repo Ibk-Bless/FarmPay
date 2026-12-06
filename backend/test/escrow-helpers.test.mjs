@@ -112,13 +112,35 @@ describe('contract error mapping', () => {
     assert.equal(variants.length, Object.keys(expected).length, 'the contract gained or lost an error: update this test')
   })
 
+  // The numbers below are what the real token answered on testnet, not guesses: a buyer who
+  // holds less than the order amount, and an account with no USDC trustline.
+  it('the token refusing a payment for lack of USDC is a 409 INSUFFICIENT_USDC with a plain message', () => {
+    const err = contractError('HostError: Error(Contract, #10)')
+    assert.deepEqual([err.code, err.status], ['INSUFFICIENT_USDC', 409])
+    assert.doesNotMatch(err.message, /HostError|Contract, #/)
+  })
+
+  it('a missing USDC trustline is a 409 NO_USDC_TRUSTLINE with a plain message', () => {
+    const err = contractError('HostError: Error(Contract, #13)')
+    assert.deepEqual([err.code, err.status], ['NO_USDC_TRUSTLINE', 409])
+    assert.match(err.message, /trustline/)
+    assert.doesNotMatch(err.message, /HostError|Contract, #/)
+  })
+
+  it('the escrow never defines an error number that the token errors above would hide', () => {
+    const source = readFileSync(new URL('../../contracts/escrow/src/lib.rs', import.meta.url), 'utf8')
+    const block = /pub enum Error \{([^}]*)\}/.exec(source)[1]
+    const numbers = [...block.matchAll(/=\s*(\d+)/g)].map(([, n]) => Number(n))
+    assert.ok(Math.max(...numbers) < 10, 'the escrow now has an error #10 or higher: the backend maps #10 and #13 to token errors')
+  })
+
   it('an authorization failure is a 403 UNAUTHORIZED', () => {
     const err = contractError('HostError: Error(Auth, InvalidAction)')
     assert.deepEqual([err.code, err.status], ['UNAUTHORIZED', 403])
   })
 
   it('anything else is a 502 SIMULATION_FAILED that keeps the original message', () => {
-    for (const message of ['HostError: Error(Contract, #99)', 'HostError: Error(WasmVm, InvalidAction)', 'boom', '']) {
+    for (const message of ['HostError: Error(Contract, #99)', 'HostError: Error(Contract, #12)', 'HostError: Error(WasmVm, InvalidAction)', 'boom', '']) {
       const err = contractError(message)
       assert.deepEqual([err.code, err.status, err.message], ['SIMULATION_FAILED', 502, message])
     }

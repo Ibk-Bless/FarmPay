@@ -41,6 +41,30 @@ test.describe('create order', () => {
     await expect(page.getByText('which is less than this order')).toHaveCount(0)
   })
 
+  for (const [code, message] of [
+    ['INSUFFICIENT_USDC', /There isn't enough USDC in the paying account/],
+    ['NO_USDC_TRUSTLINE', /needs a USDC trustline/],
+  ] as const) {
+    test(`when the token refuses the payment (${code}), the buyer gets a plain message and can try again`, async ({ openAs, api }) => {
+      api.balance = null // the hint is gone, so the server's answer is all the buyer has
+      const page = await openAs('buyer', '/order/create')
+      await page.getByLabel("Farmer's address").fill(ACCOUNTS.farmer)
+      await page.getByLabel("Cooperative's address").fill(ACCOUNTS.coop)
+      await page.getByLabel('Amount (USDC)').fill('500')
+
+      api.failNextBuild(409, code, 'HostError: Error(Contract, #10)')
+      const create = page.getByRole('button', { name: 'Lock funds and create order' })
+      await create.click()
+      await expect(page.getByRole('alert')).toHaveText(message)
+      await expect(page.getByRole('alert')).not.toContainText(/HostError|Contract, #/)
+      await expect(create).toBeEnabled()
+
+      await page.getByLabel('Amount (USDC)').fill('5')
+      await create.click()
+      await expect(page).toHaveURL(/\/order\/1$/)
+    })
+  }
+
   test('a balance that cannot be read never blocks creating an order', async ({ openAs, api }) => {
     api.balance = null
     const page = await openAs('buyer', '/order/create')

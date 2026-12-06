@@ -141,6 +141,9 @@ const MESSAGES: Record<string, string> = {
   ACCOUNT_NOT_FOUND: 'Your account is not funded on testnet yet.',
   ORDER_NOT_FOUND: 'No order with this number exists.',
   UNAUTHORIZED: 'Your account is not allowed to take this action.',
+  INSUFFICIENT_USDC: "There isn't enough USDC in the paying account for this. Check your balance, or try a smaller amount.",
+  NO_USDC_TRUSTLINE:
+    "An account in this order can't hold USDC yet. It needs a USDC trustline, which can be added in its wallet. Then try again.",
 }
 
 export function errorMessage(err: unknown): string {

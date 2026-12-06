@@ -15,7 +15,9 @@ const ESCROW = 'CBEZZ7PQPDQWRMZUSBI3CPB55RDPLIUF2D4NLMFKXKQO4CNAOG34OGKS'
 const TOKEN = 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC'
 const HAS_USDC = Keypair.random().publicKey()
 const NO_TRUSTLINE = Keypair.random().publicKey()
-const BALANCES = { [HAS_USDC]: 18405000000n, [NO_TRUSTLINE]: 0n }
+const BROKEN_TOKEN_ACCOUNT = Keypair.random().publicKey()
+// An account the token cannot read a balance for; the real token's answer is an error, not 0.
+const BALANCES = { [HAS_USDC]: 18405000000n }
 
 let mode = 'up'
 const calls = []
@@ -44,7 +46,12 @@ const fakeRpc = createServer((req, res) => {
     if (contract === ESCROW && name === 'token') value = new Address(TOKEN).toScVal()
     else if (contract === TOKEN && name === 'balance') {
       const account = Object.keys(BALANCES).find((a) => has(StrKey.decodeEd25519PublicKey(a)))
-      value = nativeToScVal(BALANCES[account] ?? 0n, { type: 'i128' })
+      // What the real token answers on testnet for an account with no trustline (or no account at
+      // all): not a balance of 0, but Error(Contract, #13). Any other error stands for a failure
+      // that must not be mistaken for an empty balance.
+      if (has(StrKey.decodeEd25519PublicKey(BROKEN_TOKEN_ACCOUNT))) return reply({ error: 'HostError: Error(Contract, #12)', latestLedger: 100 })
+      if (!account) return reply({ error: 'HostError: Error(Contract, #13)', latestLedger: 100 })
+      value = nativeToScVal(BALANCES[account], { type: 'i128' })
     } else return reply({ error: 'unexpected call', latestLedger: 100 })
     reply({
       latestLedger: 100,
@@ -74,6 +81,8 @@ let r = await get(`/accounts/${HAS_USDC}/balance`)
 check('an account with USDC gets its balance as a decimal string', r.status === 200 && r.body.balance === '1840.5', JSON.stringify(r))
 r = await get(`/accounts/${NO_TRUSTLINE}/balance`)
 check('an account without a trustline gets "0"', r.status === 200 && r.body.balance === '0', JSON.stringify(r))
+r = await get(`/accounts/${BROKEN_TOKEN_ACCOUNT}/balance`)
+check('any other token error is a 502, never a balance of 0', r.status === 502 && r.body.error?.code === 'SIMULATION_FAILED', JSON.stringify(r))
 check('the token is looked up once, then remembered', calls.filter((c) => c === 'escrow.token').length === 1, calls.join(','))
 check('the balance is read from the token contract', calls.includes('token.balance'))
 
