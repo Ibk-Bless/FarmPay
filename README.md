@@ -111,7 +111,7 @@ farmpay/
 
 ### Prerequisites
 
-- Node.js 22+
+- Node.js 22.13+ (the backend uses Node's built-in SQLite)
 - Rust with the `wasm32v1-none` target
 - [Stellar CLI](https://developers.stellar.org/docs/tools/cli)
 

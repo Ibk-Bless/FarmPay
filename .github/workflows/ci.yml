@@ -115,6 +115,14 @@ jobs:
           path: frontend/playwright-report
           retention-days: 7
 
+  # What ./setup.sh tells a new contributor, using stand-in commands (no network, no accounts)
+  setup-script:
+    name: Setup script
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: ./scripts/check-setup.sh
+
   # The images build, start, and the proxy reaches the API. Needs no contract or network access.
   docker:
     name: Docker
