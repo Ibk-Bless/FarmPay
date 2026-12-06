@@ -8,6 +8,7 @@ import {
   BASE_FEE,
   Contract,
   Keypair,
+  StrKey,
   Transaction,
   TransactionBuilder,
   nativeToScVal,
@@ -243,7 +244,7 @@ export class EscrowService {
     const source = new Account(Keypair.random().publicKey(), '0')
     const tx = this.transaction(source, 'get_order', [nativeToScVal(orderId, { type: 'u64' })])
     const sim = await this.rpc(() => this.server.simulateTransaction(tx))
-    if (rpc.Api.isSimulationError(sim)) throw contractError(sim.error)
+    if (rpc.Api.isSimulationError(sim)) throw this.simulationError(sim)
     if (!sim.result) throw new EscrowError('SIMULATION_FAILED', 'Contract returned no result', 502)
     return toOrder(scValToNative(sim.result.retval))
   }
@@ -274,7 +275,7 @@ export class EscrowService {
       .setTimeout(300)
       .build()
     const sim = await this.rpc(() => this.server.simulateTransaction(tx))
-    if (rpc.Api.isSimulationError(sim)) throw contractError(sim.error)
+    if (rpc.Api.isSimulationError(sim)) throw this.simulationError(sim)
     if (!sim.result) throw new EscrowError('SIMULATION_FAILED', 'Contract returned no result', 502)
     return scValToNative(sim.result.retval)
   }
@@ -353,12 +354,22 @@ export class EscrowService {
       throw new EscrowError('ACCOUNT_NOT_FOUND', `Account ${signer} does not exist on the network`, 404)
     }
     try {
-      const prepared = await this.rpc(() => this.server.prepareTransaction(this.transaction(source, method, args)))
-      return prepared.toXDR()
+      // What `prepareTransaction` does, in two steps, so that a failed simulation keeps its events.
+      const tx = this.transaction(source, method, args)
+      const sim = await this.rpc(() => this.server.simulateTransaction(tx))
+      if (rpc.Api.isSimulationError(sim)) throw this.simulationError(sim)
+      return rpc.assembleTransaction(tx, sim).build().toXDR()
     } catch (err) {
       if (err instanceof EscrowError) throw err
       throw contractError(err instanceof Error ? err.message : String(err))
     }
+  }
+
+  /** The error for a failed simulation, read by the numbering of the contract that failed. */
+  private simulationError(sim: rpc.Api.SimulateTransactionErrorResponse): EscrowError {
+    const failedIn = failingContract(sim.events)
+    const own = failedIn === undefined || failedIn === Buffer.from(StrKey.decodeContract(this.contractId)).toString('hex')
+    return contractError(sim.error, own ? 'escrow' : 'other')
   }
 
   /**
@@ -448,9 +459,30 @@ function address(value: string): xdr.ScVal {
   return new Address(value).toScVal()
 }
 
-export function contractError(message: string): EscrowError {
+/**
+ * The contract (as 64 hex characters) in whose code a failed simulation first went wrong, or
+ * undefined when the events don't say. The first `error` event is raised by the contract that
+ * failed; the events after it are the same error passing up through the callers. This matters
+ * because error numbers belong to a contract: #6 from the token is not #6 from the escrow.
+ */
+export function failingContract(events: readonly xdr.DiagnosticEvent[] | undefined): string | undefined {
+  for (const { event } of events ?? []) {
+    if (event.body.type !== 'v0') continue
+    const [topic] = event.body.v0.topics
+    if (topic && topic.type === 'scvSymbol' && scValToNative(topic) === 'error') {
+      return event.contractId ? String(event.contractId) : undefined
+    }
+  }
+  return undefined
+}
+
+/**
+ * Turns a failed simulation into an `EscrowError`. `failedIn` says whose error numbers to read:
+ * the escrow's own, or those of another contract (the USDC token) that the escrow called.
+ */
+export function contractError(message: string, failedIn: 'escrow' | 'other' = 'escrow'): EscrowError {
   const match = /Error\(Contract, #(\d+)\)/.exec(message)
-  const known = match ? CONTRACT_ERRORS[Number(match[1])] : undefined
+  const known = match && failedIn === 'escrow' ? CONTRACT_ERRORS[Number(match[1])] : undefined
   if (known) return new EscrowError(known.code, message, known.status)
   const token = match ? TOKEN_ERRORS[Number(match[1])] : undefined
   if (token) return new EscrowError(token.code, token.message, token.status)
