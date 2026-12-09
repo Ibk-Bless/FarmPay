@@ -1,21 +1,11 @@
 import { useRef } from 'react'
 import { Link } from 'react-router-dom'
-import { api, type ListedOrder, type OrderAction, type OrderStatus } from '../lib/api'
+import { api, type ListedOrder, type OrderAction } from '../lib/api'
 import { formatUsdc, shortAddress, timeLeft } from '../lib/format'
 import type { Step } from '../lib/orderSteps'
+import { STATUS_BADGE } from '../lib/statusBadge'
 import { useWallet } from '../wallet/context'
 import { STEP_LABELS, useTransaction } from '../wallet/useTransaction'
-
-// Each status has its own colour pair; all of them meet the 4.5:1 contrast the app requires.
-const BADGE: Record<OrderStatus, string> = {
-  Funded: 'bg-gray-100 text-gray-800',
-  Accepted: 'bg-blue-100 text-blue-900',
-  Delivered: 'bg-amber-100 text-amber-900',
-  Disputed: 'bg-red-100 text-red-900',
-  Released: 'bg-green-100 text-green-900',
-  Refunded: 'bg-gray-100 text-gray-800',
-  Resolved: 'bg-purple-100 text-purple-900',
-}
 
 function counterparty(order: ListedOrder): string {
   if (order.role === 'buyer') return `Farmer ${shortAddress(order.farmer)}`
@@ -64,7 +54,7 @@ export default function OrderCard({ order, step, now, onDone }: OrderCardProps) 
           </Link>
           <p className="text-sm text-gray-600 mt-0.5 break-words">{counterparty(order)}</p>
         </div>
-        <span className={`shrink-0 text-xs font-medium px-2 py-1 rounded ${BADGE[order.status]}`}>{order.status}</span>
+        <span className={`shrink-0 text-xs font-medium px-2 py-1 rounded ${STATUS_BADGE[order.status]}`}>{order.status}</span>
       </div>
 
       <p className="mt-3 text-gray-800">

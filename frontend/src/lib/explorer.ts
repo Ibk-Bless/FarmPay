@@ -12,3 +12,9 @@ export function explorerTxUrl(hash: string, passphrase: string): string | null {
   if (isDemo || !/^[0-9a-f]{64}$/i.test(hash)) return null
   return `https://stellar.expert/explorer/${explorerNetwork(passphrase)}/tx/${hash}`
 }
+
+/** Where anyone can look at an account. Returns null in the demo, whose accounts are made up. */
+export function explorerAccountUrl(address: string, passphrase: string): string | null {
+  if (isDemo || !/^G[A-Z2-7]{55}$/.test(address)) return null
+  return `https://stellar.expert/explorer/${explorerNetwork(passphrase)}/account/${address}`
+}

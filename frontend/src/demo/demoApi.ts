@@ -7,6 +7,7 @@
 import type {
   BuiltTransaction,
   CreateOrderInput,
+  FarmerHistory,
   ListedOrder,
   Order,
   OrderAction,
@@ -19,7 +20,7 @@ import { clock } from '../lib/clock'
 import { DEMO_ACCOUNTS } from './accounts'
 
 // Bumped when the shape of a stored order changes, so an old browser session starts fresh.
-const STORAGE_KEY = 'farmpay:demo:v2'
+const STORAGE_KEY = 'farmpay:demo:v3'
 const DAY = 24 * 60 * 60
 const MAX_REVIEW_WINDOW_HOURS = 24 * 365
 const MIN_DISPUTE_WINDOW_DAYS = 1
@@ -30,6 +31,8 @@ const ADDRESS = /^G[A-Z2-7]{55}$/
 
 interface DemoState {
   orders: Order[]
+  /** What the farmer was paid for each settled dispute (order id -> USDC), as the contract announces it. */
+  splits: Record<string, string>
   nextId: number
   offsetMs: number
 }
@@ -53,6 +56,7 @@ function seed(): DemoState {
   return {
     offsetMs: 0,
     nextId: 4,
+    splits: { '2': '210' },
     orders: [
       order({ id: '1', amount: '125.5', status: 'Released', deliveryDeadline: t - 6 * DAY, reviewDeadline: t - 2 * DAY }),
       order({ id: '2', amount: '300', status: 'Resolved', deliveryDeadline: t - 5 * DAY, reviewDeadline: t - 4 * DAY, disputeDeadline: t + 2 * DAY }),
@@ -224,6 +228,37 @@ export const demoApi = {
     return { orders, indexedLedger: 0, synced: true }
   },
 
+  /** Like the real endpoint: how a farmer's orders ended and what they were paid. */
+  async getFarmerHistory(farmer: string): Promise<FarmerHistory> {
+    await delay()
+    if (!ADDRESS.test(farmer)) throw new ApiError('INVALID_ADDRESS', 'Not a valid account')
+    const mine = state()
+      .orders.filter((o) => o.farmer === farmer)
+      .sort((a, b) => Number(b.id) - Number(a.id))
+    const summary = { orders: mine.length, open: 0, released: 0, refunded: 0, resolved: 0, earned: '0', settlementsUnknown: 0 }
+    let earned = 0n
+    const orders = mine.map((o) => {
+      let paid: string | null = null
+      if (o.status === 'Released') {
+        summary.released++
+        paid = o.amount
+      } else if (o.status === 'Refunded') {
+        summary.refunded++
+        paid = '0'
+      } else if (o.status === 'Resolved') {
+        summary.resolved++
+        paid = state().splits[o.id] ?? null
+      } else {
+        summary.open++
+      }
+      if (paid !== null) earned += parseUsdc(paid)
+      else if (o.status === 'Resolved') summary.settlementsUnknown++
+      return { id: o.id, buyer: o.buyer, amount: o.amount, status: o.status, deliveryDeadline: o.deliveryDeadline, farmerAmount: paid }
+    })
+    summary.earned = formatUsdc(earned)
+    return { farmer, summary, orders, indexedLedger: 0, synced: true }
+  },
+
   /** Everyone starts with 10,000 USDC; what the buyer locked in orders that were not refunded is gone. */
   async getBalance(account: string): Promise<string> {
     await delay()
@@ -295,6 +330,9 @@ export const demoApi = {
     const order = find(tx.orderId)
     checkAction(order, tx.action, tx.body)
     order.status = NEXT_STATUS[tx.action]
+    // The contract announces how a dispute was split: the arbiter's ruling, or half each by default.
+    if (tx.action === 'resolve') state().splits[order.id] = formatUsdc(parseUsdc(tx.body.farmerAmount ?? ''))
+    if (tx.action === 'expire') state().splits[order.id] = formatUsdc(parseUsdc(order.amount) / 2n)
     if (tx.action === 'deliver') order.reviewDeadline = nowSeconds() + order.reviewWindow
     if (tx.action === 'dispute') order.disputeDeadline = nowSeconds() + order.disputeWindow
     save()

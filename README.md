@@ -70,7 +70,7 @@ The interactive demo runs the real app against an in-browser simulation of the e
 - Soroban escrow contract implementing the flow above
 - Buyer and farmer web app: create, accept, deliver, confirm, dispute
 - Cooperative view for resolving disputes
-- Farmer delivery history page built from on-chain events
+- Farmer delivery history page, read from the contract's orders and events
 - Stellar testnet only
 
 **Not in v1** (see [Roadmap](#roadmap))
@@ -147,7 +147,7 @@ Open http://localhost:3000, connect [Freighter](https://www.freighter.app/) on T
 - [x] Order screen with every role's actions: accept, deliver, confirm, dispute, claim, cancel, resolve
 - [x] Order index and `GET /api/orders?party=` (list an account's orders)
 - [x] **My orders**: buyer, farmer and cooperative dashboards that show what each order needs from you, with one-click actions
-- [ ] Farmer delivery history
+- [x] **Farmer delivery history**: a public page and `GET /api/farmers/:address/history` showing how a farmer's orders ended and what they were paid, backed by new `order_created` and `dispute_resolved` contract events (redeploy with `./setup.sh` to get them)
 
 **v2: Real-world pilot**
 - [ ] SEP-24 anchor integration for local-currency cash-out

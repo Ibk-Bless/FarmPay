@@ -101,6 +101,14 @@ export default function MyOrders({ role }: { role?: OrderRole }) {
       <main className="max-w-3xl mx-auto px-4 sm:px-6 py-10">
         <h1 className="text-3xl font-bold text-gray-900">{copy.title}</h1>
         <p className="text-gray-600 mt-2">{copy.blurb}</p>
+        {role === 'farmer' && address && (
+          <p className="mt-2">
+            <Link to={`/farmer/${address}/profile`} className="text-green-800 underline underline-offset-4">
+              Your delivery history
+            </Link>
+            <span className="text-gray-600">: a public page you can share with new buyers.</span>
+          </p>
+        )}
 
         {status !== 'connected' || !address ? (
           <div className="mt-8 bg-white border border-gray-200 rounded-xl p-8 text-center">

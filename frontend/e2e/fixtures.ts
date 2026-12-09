@@ -59,6 +59,13 @@ export class MockApi {
   listCalls = 0
   /** What every account holds, or null to make the balance endpoint fail. */
   balance: string | null = '1000000'
+  /** What the farmer was paid for each settled dispute (order id -> USDC); one missing is "not recorded". */
+  splits = new Map<string, string>()
+  historyCalls = 0
+  /** False mimics the server still doing its first read of the chain. */
+  historySynced = true
+  /** While set, every request for a farmer's history fails this way (the dev app asks twice on load). */
+  historyFailure: { status: number; code: string } | null = null
   /** How many times the order page asked for an order. */
   orderReads = 0
 
@@ -123,6 +130,17 @@ export class MockApi {
       return reply(200, { orders: this.listSynced ? orders : [], indexedLedger: 1, synced: this.listSynced })
     }
 
+    const historyMatch = /^\/farmers\/([^/]+)\/history$/.exec(path)
+    if (request.method() === 'GET' && historyMatch) {
+      this.historyCalls++
+      if (this.historyFailure) {
+        return error(this.historyFailure.status, this.historyFailure.code)
+      }
+      const farmer = decodeURIComponent(historyMatch[1])
+      if (!/^G[A-Z2-7]{55}$/.test(farmer)) return error(400, 'INVALID_ADDRESS')
+      return reply(200, this.history(farmer))
+    }
+
     const orderMatch = /^\/orders\/([^/]+)$/.exec(path)
     if (request.method() === 'GET' && orderMatch) {
       this.orderReads++
@@ -163,6 +181,35 @@ export class MockApi {
     }
 
     return error(404, 'NOT_FOUND')
+  }
+
+  /** The same numbers the real endpoint works out from the index. */
+  private history(farmer: string) {
+    const mine = [...this.orders.values()].filter((o) => o.farmer === farmer).sort((a, b) => Number(b.id) - Number(a.id))
+    const summary = { orders: mine.length, open: 0, released: 0, refunded: 0, resolved: 0, earned: '0', settlementsUnknown: 0 }
+    let earnedCents = 0
+    const orders = mine.map((o) => {
+      let paid: string | null = null
+      if (o.status === 'Released') {
+        summary.released++
+        paid = o.amount
+      } else if (o.status === 'Refunded') {
+        summary.refunded++
+        paid = '0'
+      } else if (o.status === 'Resolved') {
+        summary.resolved++
+        paid = this.splits.get(o.id) ?? null
+      } else {
+        summary.open++
+      }
+      if (paid !== null) earnedCents += Math.round(Number(paid) * 100)
+      else if (o.status === 'Resolved') summary.settlementsUnknown++
+      return { id: o.id, buyer: o.buyer, amount: o.amount, status: o.status, deliveryDeadline: o.deliveryDeadline, farmerAmount: paid }
+    })
+    summary.earned = String(earnedCents / 100)
+    return this.historySynced
+      ? { farmer, summary, orders, indexedLedger: 1, synced: true }
+      : { farmer, summary: { ...summary, orders: 0, open: 0, released: 0, refunded: 0, resolved: 0, earned: '0', settlementsUnknown: 0 }, orders: [], indexedLedger: 1, synced: false }
   }
 
   private apply(order: MockOrder, action: string) {

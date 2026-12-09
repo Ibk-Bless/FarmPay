@@ -7,6 +7,10 @@ import { expect, test, type Page } from '@playwright/test'
 const as = (page: Page, role: 'Buyer' | 'Farmer' | 'Cooperative (arbiter)' | 'Visitor (no wallet)') =>
   page.getByLabel('View as').selectOption({ label: role })
 
+// The demo's farmer account (src/demo/accounts.ts).
+const FARMER = 'GFARMER'.padEnd(56, 'A')
+const stat = (page: Page, label: string) => page.locator('dt', { hasText: label }).locator('xpath=following-sibling::dd')
+
 const act = async (page: Page, button: string, status: string | RegExp) => {
   await page.getByRole('button', { name: button }).click()
   await expect(page.getByRole('status').filter({ hasText: status })).toBeVisible()
@@ -228,6 +232,43 @@ test('after the review window the dashboard offers the farmer the claim, and ski
   await expect(page.getByRole('heading', { name: /Completed \(3\)/ })).toBeVisible()
 })
 
+test('anyone can read the farmer\'s delivery history, and it grows as orders finish', async ({ page }) => {
+  await page.goto(`/#/farmer/${FARMER}/profile`)
+  await as(page, 'Visitor (no wallet)')
+  await expect(page.getByRole('heading', { name: 'Delivery history' })).toBeVisible()
+  // Order 1 was paid in full (125.5); order 2 was a dispute the cooperative split 210 / 90.
+  await expect(stat(page, 'Paid out so far')).toHaveText('335.50 USDC')
+  await expect(page.getByText('Paid 210.00 USDC')).toBeVisible()
+
+  await page.goto('/#/order/3')
+  await as(page, 'Farmer')
+  await act(page, 'Accept order', 'The farmer accepted')
+  await act(page, 'Mark as delivered', /marked the order delivered/)
+  await as(page, 'Buyer')
+  await act(page, 'Confirm delivery and pay farmer', 'Complete. The farmer was paid in full.')
+
+  await page.goto(`/#/farmer/${FARMER}/profile`)
+  await expect(stat(page, 'Paid out so far')).toHaveText('2,176.00 USDC')
+  await expect(stat(page, 'In progress')).toHaveText('0')
+})
+
+test('a dispute the cooperative rules on shows its split in the history', async ({ page }) => {
+  await page.goto('/#/order/3')
+  await as(page, 'Farmer')
+  await act(page, 'Accept order', 'The farmer accepted')
+  await act(page, 'Mark as delivered', /marked the order delivered/)
+  await as(page, 'Buyer')
+  await page.getByLabel(/Open a dispute/).fill('Only half arrived')
+  await act(page, 'Open dispute', 'The buyer opened a dispute')
+  await as(page, 'Cooperative (arbiter)')
+  await page.getByLabel(/Farmer's share/).fill('500')
+  await act(page, 'Resolve dispute', 'Dispute resolved')
+
+  await page.goto(`/#/farmer/${FARMER}/profile`)
+  await expect(page.getByText('Paid 500.00 USDC')).toBeVisible()
+  await expect(stat(page, 'Paid out so far')).toHaveText('835.50 USDC')
+})
+
 test('a visitor without a wallet is asked to choose a role', async ({ page }) => {
   await page.goto('/#/order/create')
   await as(page, 'Visitor (no wallet)')
@@ -268,6 +309,7 @@ for (const [name, path, role] of [
   ['order as a visitor', '/#/order/3', 'Visitor (no wallet)'],
   ['my orders', '/#/orders', 'Buyer'],
   ['farmer dashboard with an action', '/#/farmer/dashboard', 'Farmer'],
+  ['delivery history', `/#/farmer/${FARMER}/profile`, 'Visitor (no wallet)'],
   ['my orders as a visitor', '/#/orders', 'Visitor (no wallet)'],
 ] as const) {
   test(`no accessibility violations in the demo: ${name}`, async ({ page }) => {
@@ -287,6 +329,7 @@ for (const [name, path] of [
   ['not found', '/#/nope'],
   ['my orders', '/#/orders'],
   ['farmer dashboard', '/#/farmer/dashboard'],
+  ['delivery history', `/#/farmer/${FARMER}/profile`],
 ] as const) {
   test(`fits a phone screen without horizontal scrolling: ${name}`, async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 800 })

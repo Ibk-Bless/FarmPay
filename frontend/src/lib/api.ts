@@ -53,6 +53,35 @@ export interface OrderList {
   synced: boolean
 }
 
+/** One of a farmer's orders, as shown on their public delivery history. */
+export interface HistoryOrder {
+  id: string
+  buyer: string
+  amount: string
+  status: OrderStatus
+  deliveryDeadline: number
+  /** What the farmer was paid for it; null while it is open, or for a settled dispute whose split is unknown. */
+  farmerAmount: string | null
+}
+
+export interface FarmerHistory {
+  farmer: string
+  summary: {
+    orders: number
+    open: number
+    released: number
+    refunded: number
+    resolved: number
+    /** USDC received in total, leaving out settled disputes whose split is unknown. */
+    earned: string
+    settlementsUnknown: number
+  }
+  /** The latest orders, newest first. */
+  orders: HistoryOrder[]
+  indexedLedger: number
+  synced: boolean
+}
+
 export type OrderAction = 'accept' | 'cancel' | 'deliver' | 'confirm' | 'claim' | 'dispute' | 'resolve' | 'expire'
 
 export interface BuiltTransaction {
@@ -101,6 +130,9 @@ const realApi = {
   getOrder: (id: string) => request<Order>(`/orders/${encodeURIComponent(id)}`),
 
   listOrders: (party: string) => request<OrderList>(`/orders?party=${encodeURIComponent(party)}`),
+
+  /** How a farmer's orders ended and what they were paid. Public: needs no wallet. */
+  getFarmerHistory: (farmer: string) => request<FarmerHistory>(`/farmers/${encodeURIComponent(farmer)}/history`),
 
   /** The USDC an account holds, as a decimal string. */
   getBalance: (account: string) =>

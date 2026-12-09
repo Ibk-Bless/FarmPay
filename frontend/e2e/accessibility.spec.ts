@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
-import { expect, test, type MockApi, type Role } from './fixtures'
+import { ACCOUNTS, expect, test, type MockApi, type Role } from './fixtures'
 
 // Automated WCAG 2.1 A/AA checks with axe-core on every page and state. These catch
 // contrast, missing labels, bad structure and ARIA misuse; they do not replace testing
@@ -23,7 +23,20 @@ const pages: { name: string; role: Role; path: (api: MockApi) => string; ready: 
   { name: 'landing page', role: 'buyer', path: () => '/', ready: 'Order #1 — 125.50 USDC' },
   { name: 'create order', role: 'buyer', path: () => '/order/create', ready: 'Lock funds and create order' },
   { name: 'not found', role: 'buyer', path: () => '/nope', ready: 'Page not found' },
-  { name: 'planned page', role: 'buyer', path: () => '/farmer/someone/profile', ready: 'Delivery History' },
+  { name: 'delivery history: not an account', role: 'buyer', path: () => '/farmer/someone/profile', ready: 'Enter a valid Stellar account address' },
+  { name: 'delivery history: empty', role: 'buyer', path: () => `/farmer/${ACCOUNTS.farmer}/profile`, ready: 'No order has been placed' },
+  {
+    name: 'delivery history: every ending',
+    role: 'buyer',
+    path: (api) => {
+      api.seed({ status: 'Released' })
+      api.seed({ status: 'Refunded' })
+      api.seed({ status: 'Resolved' })
+      api.seed({ status: 'Accepted' })
+      return `/farmer/${ACCOUNTS.farmer}/profile`
+    },
+    ready: 'Paid out so far',
+  },
   {
     name: 'my orders: all three sections',
     role: 'farmer',

@@ -135,7 +135,7 @@ docs: document resolve endpoint body
 See the unchecked items in the [README roadmap](README.md#roadmap). The biggest open areas are:
 
 - **Frontend:** buyer and farmer dashboards, mobile layout, and support for more wallets
-- **Backend:** an event indexer for order listing and delivery history, and a test runner
+- **Backend:** what builds on the order index (notifications, exports), and more test coverage
 - **CI:** GitHub Actions for the contract, backend and frontend
 - **Design:** a mobile-first farmer experience
 
