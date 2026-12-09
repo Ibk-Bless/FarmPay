@@ -2,6 +2,7 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import { StrKey, nativeToScVal, type xdr } from '@stellar/stellar-sdk'
 import { EscrowError, EscrowService, type Order, parseUsdc } from '../stellar/escrow.js'
 import type { Indexer } from '../indexer/indexer.js'
+import { farmerHistory } from '../indexer/history.js'
 
 type Role = 'buyer' | 'farmer' | 'arbiter'
 
@@ -116,6 +117,26 @@ export function ordersRouter(escrow: EscrowService, indexer?: Indexer): Router {
       res.json({
         orders: indexer.index.ordersFor(party, limit),
         // Lets a client say "up to date as of ledger N", and tell loading from empty.
+        indexedLedger: indexer.indexedLedger,
+        synced: indexer.synced,
+      })
+    }),
+  )
+
+  // A farmer's track record: how their orders ended and what they were paid. Also from the index.
+  router.get(
+    '/farmers/:address/history',
+    handle(async (req, res) => {
+      if (!indexer) throw new EscrowError('INDEX_UNAVAILABLE', 'The order index is not running', 503)
+      const farmer = requireAccount({ address: req.params.address }, 'address')
+      const query = req.query as Record<string, unknown>
+      const limit = query.limit === undefined ? DEFAULT_LIST_LIMIT : Number(query.limit)
+      if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIST_LIMIT) {
+        throw new EscrowError('INVALID_LIMIT', `limit must be a whole number from 1 to ${MAX_LIST_LIMIT}`)
+      }
+      res.json({
+        farmer,
+        ...farmerHistory(indexer.index.farmerOrders(farmer), limit),
         indexedLedger: indexer.indexedLedger,
         synced: indexer.synced,
       })

@@ -43,6 +43,15 @@ export interface Order {
   status: OrderStatus
 }
 
+/** How a disputed order was paid out, from the contract's `dispute_resolved` event. */
+export interface Settlement {
+  orderId: string
+  /** USDC the farmer received. */
+  farmerAmount: string
+  /** USDC the buyer got back. */
+  buyerAmount: string
+}
+
 export interface CreateOrderParams {
   buyer: string
   farmer: string
@@ -199,17 +208,26 @@ export class EscrowService {
     const res = await this.rpc(() => this.server.getEvents(request))
 
     const orderIds = new Set<bigint>()
+    const settlements = new Map<string, Settlement>()
     for (const event of res.events) {
       // The real RPC omits this field; only an explicit `false` marks a failed call.
       if (event.inSuccessfulContractCall === false) continue
       const [name, id] = event.topic.map((topic) => scValToNative(topic))
-      if (name === 'status_changed' && typeof id === 'bigint') orderIds.add(id)
+      if (typeof id !== 'bigint') continue
+      if (name === 'status_changed') orderIds.add(id)
+      // Unlike the status events this one is data, not a trigger: it is the only place the split
+      // of a dispute is recorded. An event that does not read as expected is skipped, not fatal.
+      if (name === 'dispute_resolved') {
+        const settlement = toSettlement(id, scValToNative(event.value))
+        if (settlement) settlements.set(settlement.orderId, settlement)
+      }
     }
 
     // The cursor is a transaction id whose upper bits are the ledger sequence.
     const cursorLedger = Number(BigInt(res.cursor.split('-')[0]) >> 32n)
     return {
       orderIds: [...orderIds],
+      settlements: [...settlements.values()],
       cursor: res.cursor,
       latestLedger: res.latestLedger,
       caughtUp: res.events.length < limit && cursorLedger >= res.latestLedger - 1,
@@ -488,6 +506,14 @@ export function contractError(message: string, failedIn: 'escrow' | 'other' = 'e
   if (token) return new EscrowError(token.code, token.message, token.status)
   if (message.includes('Error(Auth')) return new EscrowError('UNAUTHORIZED', message, 403)
   return new EscrowError('SIMULATION_FAILED', message, 502)
+}
+
+/** Reads the data of a `dispute_resolved` event, or returns undefined if it is not what the contract emits. */
+export function toSettlement(orderId: bigint, raw: unknown): Settlement | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined
+  const { farmer_amount: farmer, buyer_amount: buyer } = raw as Record<string, unknown>
+  if (typeof farmer !== 'bigint' || typeof buyer !== 'bigint' || farmer < 0n || buyer < 0n) return undefined
+  return { orderId: orderId.toString(), farmerAmount: formatUsdc(farmer), buyerAmount: formatUsdc(buyer) }
 }
 
 export function toOrder(raw: Record<string, unknown>): Order {

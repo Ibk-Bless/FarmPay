@@ -102,6 +102,44 @@ Every order the account takes part in (as buyer, farmer or cooperative), newest 
 - `synced: false` means the index is still doing its first pass, so an empty list may only mean "not loaded yet". `indexedLedger` says how recent the data is, typically a few seconds behind the chain
 - Errors: `MISSING_FIELD` or `INVALID_ADDRESS` for `party`, `INVALID_LIMIT`, and `503 INDEX_UNAVAILABLE` if the index isn't running
 
+### A farmer's delivery history
+
+**GET** `/farmers/:address/history?limit=100`
+
+How the orders a farmer was given ended and what they were paid, newest first. It is public data (every order is on the ledger anyway) and is answered from the local order index, so it needs no wallet.
+
+```json
+{
+  "farmer": "GBJV...",
+  "summary": {
+    "orders": 12,
+    "open": 2,
+    "released": 7,
+    "refunded": 2,
+    "resolved": 1,
+    "earned": "1840.5",
+    "settlementsUnknown": 0
+  },
+  "orders": [
+    {
+      "id": "12",
+      "buyer": "GBKX...",
+      "amount": "250",
+      "status": "Resolved",
+      "deliveryDeadline": 1793600000,
+      "farmerAmount": "62.5"
+    }
+  ],
+  "indexedLedger": 5517707,
+  "synced": true
+}
+```
+
+- `summary` counts every order of the farmer; `limit` (1 to 500, default 100) only shortens `orders`
+- `earned` is the USDC the farmer has received: the full amount of each `Released` order, nothing for a `Refunded` one, and their share of each settled dispute
+- `farmerAmount` is what the farmer was paid for that order: `null` while it is still open. For a `Resolved` order it comes from the contract's `dispute_resolved` event (contracts deployed before that event existed never emit it). It is `null` too when the index never saw the event, for example if the order was settled before the index started following events; those orders are counted in `settlementsUnknown` and left out of `earned`, so `earned` is never an overstatement
+- Errors: `INVALID_ADDRESS`, `INVALID_LIMIT`, and `503 INDEX_UNAVAILABLE` if the index isn't running
+
 ### Get an account's USDC balance
 
 ```
@@ -207,5 +245,4 @@ Contract error codes map one-to-one to the contract's `Error` enum. See [contrac
 
 ## Planned
 
-- `GET /farmers/:address/history`: delivery history built from `Released` and `Resolved` orders
 - Off-chain order details (crop, quantity, notes) stored alongside the on-chain order

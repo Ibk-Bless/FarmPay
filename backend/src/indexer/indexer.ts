@@ -1,9 +1,11 @@
-import { EscrowError, type Order } from '../stellar/escrow.js'
+import { EscrowError, type Order, type Settlement } from '../stellar/escrow.js'
 import type { OrderIndex } from './orderIndex.js'
 
 /** One page of "something happened to these orders" events. */
 export interface EventPage {
   orderIds: bigint[]
+  /** How disputes in this page were settled. */
+  settlements: Settlement[]
   /** Where the next page starts. */
   cursor: string
   latestLedger: number
@@ -39,9 +41,11 @@ const LEDGER_KEY = 'indexed_ledger'
 /**
  * Keeps an `OrderIndex` current with the escrow contract.
  *
- * Events are only a *trigger*: when one says an order changed, the order is read again from the
- * contract, so the index never depends on how an event's payload is encoded, and a duplicate or
- * out-of-order event is harmless.
+ * Status events are only a *trigger*: when one says an order changed, the order is read again from
+ * the contract, so the index never depends on how their payload is encoded, and a duplicate or
+ * out-of-order event is harmless. The one exception is how a dispute was split, which the contract
+ * does not keep: that is taken from its event, and is unknown for a dispute settled before the
+ * index began following events.
  *
  * It does not need to read history. On start it re-reads every unfinished order and probes
  * forward for new order ids (they are sequential), so nothing is lost even if the indexer was
@@ -168,6 +172,7 @@ export class Indexer {
       this.cursor = page.cursor
       latestLedger = page.latestLedger
       for (const id of page.orderIds) this.pending.add(id)
+      for (const settlement of page.settlements) this.index.recordSettlement(settlement)
 
       for (const id of [...this.pending]) {
         await this.refresh(id)

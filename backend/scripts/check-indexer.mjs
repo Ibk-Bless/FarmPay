@@ -65,6 +65,11 @@ class FakeChain {
   add(o) { this.orders.set(BigInt(o.id), { ...o }); this.emit(o.id) }
   change(id, patch) { Object.assign(this.orders.get(BigInt(id)), patch); this.emit(id) }
   emit(id) { this.events.push({ ledger: ++this.ledger, id: BigInt(id) }) }
+  /** A dispute settled: the order changes, and the contract announces the split. */
+  settle(id, farmerAmount, buyerAmount) {
+    Object.assign(this.orders.get(BigInt(id)), { status: 'Resolved' })
+    this.events.push({ ledger: ++this.ledger, id: BigInt(id), settlement: { orderId: String(id), farmerAmount, buyerAmount } })
+  }
 
   async getOrder(id) {
     // The start-up probe asks for the largest u64; it is not one of the orders being read.
@@ -93,7 +98,7 @@ class FakeChain {
     const page = matching.slice(0, this.PAGE)
     const full = page.length === this.PAGE
     const next = full ? page[page.length - 1].ledger + 1 : this.ledger
-    return { orderIds: page.map((e) => e.id), cursor: String(next), latestLedger: this.ledger, caughtUp: !full && next >= this.ledger - 1 }
+    return { orderIds: page.map((e) => e.id), settlements: page.filter((e) => e.settlement).map((e) => e.settlement), cursor: String(next), latestLedger: this.ledger, caughtUp: !full && next >= this.ledger - 1 }
   }
 }
 
@@ -390,6 +395,87 @@ await check('without an index the endpoint says so (503), and /health reports th
   })
 })
 
+// ---------- a farmer's history ----------
+await check('GET /api/farmers/:address/history summarises how a farmer\'s orders ended and what they were paid', async () => {
+  const chain = new FakeChain()
+  chain.add(order(1, ALICE, BOB, CARA, 'Released'))
+  chain.add(order(2, ALICE, BOB, CARA, 'Refunded'))
+  chain.add(order(3, DAN, BOB, CARA, 'Funded'))
+  chain.add(order(4, ALICE, BOB, CARA, 'Disputed'))
+  chain.add(order(5, ALICE, DAN, CARA, 'Released')) // someone else's order
+  chain.events = []
+  const ix = indexer(chain)
+  await ix.syncOnce()
+  chain.settle(4, '25', '75')
+  await ix.syncOnce()
+  await withApp(ix, async (get) => {
+    const { status, body } = await get(`/farmers/${BOB}/history`)
+    eq(status, 200, 'status')
+    eq(body.farmer, BOB, 'farmer')
+    eq(body.summary, { orders: 4, open: 1, released: 1, refunded: 1, resolved: 1, earned: '125', settlementsUnknown: 0 }, 'summary')
+    eq(body.orders.map((o) => [o.id, o.status, o.farmerAmount]), [['4', 'Resolved', '25'], ['3', 'Funded', null], ['2', 'Refunded', '0'], ['1', 'Released', '100']], 'orders, newest first')
+    eq(Object.keys(body.orders[0]).sort(), ['amount', 'buyer', 'deliveryDeadline', 'farmerAmount', 'id', 'status'], 'only what a public page needs: no arbiter, no windows')
+    eq((await get(`/farmers/${BOB}/history?limit=2`)).body.orders.map((o) => o.id), ['4', '3'], 'limit shortens the list, not the summary')
+    eq((await get(`/farmers/${BOB}/history?limit=2`)).body.summary.orders, 4, 'summary covers every order')
+    eq((await get(`/farmers/${STRANGER}/history`)).body.summary, { orders: 0, open: 0, released: 0, refunded: 0, resolved: 0, earned: '0', settlementsUnknown: 0 }, 'a stranger has no history')
+  })
+  await ix.stop()
+})
+
+await check('a settlement seen twice, or after the order is read, is counted once', async () => {
+  const chain = new FakeChain()
+  chain.add(order(1, ALICE, BOB, CARA, 'Disputed'))
+  chain.events = []
+  const ix = indexer(chain)
+  await ix.syncOnce()
+  chain.settle(1, '40', '60')
+  chain.PAGE = 10
+  await ix.syncOnce()
+  ix.index.recordSettlement({ orderId: '1', farmerAmount: '40', buyerAmount: '60' })
+  eq(ix.index.farmerOrders(BOB).map((o) => o.settledToFarmer), ['40'], 'one settlement')
+})
+
+await check('a dispute settled before the index followed events is reported as unknown, not as zero', async () => {
+  const chain = new FakeChain()
+  chain.add(order(1, ALICE, BOB, CARA, 'Resolved'))
+  chain.add(order(2, ALICE, BOB, CARA, 'Released'))
+  chain.events = []
+  const ix = indexer(chain)
+  await ix.syncOnce()
+  await withApp(ix, async (get) => {
+    const { body } = await get(`/farmers/${BOB}/history`)
+    eq([body.summary.earned, body.summary.settlementsUnknown, body.summary.resolved], ['100', 1, 1], 'summary')
+    eq(body.orders.map((o) => o.farmerAmount), ['100', null], 'the split is null where unknown')
+  })
+})
+
+await check('moving to another contract forgets the old contract\'s settlements', async () => {
+  const db = new OrderIndex()
+  db.useContract('C-ONE')
+  db.upsert(order(1, ALICE, BOB, CARA, 'Resolved'))
+  db.recordSettlement({ orderId: '1', farmerAmount: '10', buyerAmount: '90' })
+  db.useContract('C-TWO')
+  db.upsert(order(1, ALICE, BOB, CARA, 'Resolved'))
+  eq(db.farmerOrders(BOB).map((o) => o.settledToFarmer), [null], 'the new contract\'s order 1 does not inherit the split')
+})
+
+await check('bad requests to GET /api/farmers/:address/history are 400s, and without an index it is a 503', async () => {
+  await withApp(await readyIndexer(), async (get) => {
+    for (const [path, code] of [
+      ['/farmers/nope/history', 'INVALID_ADDRESS'],
+      [`/farmers/${BOB}/history?limit=0`, 'INVALID_LIMIT'],
+      [`/farmers/${BOB}/history?limit=501`, 'INVALID_LIMIT'],
+      [`/farmers/${BOB}/history?limit=abc`, 'INVALID_LIMIT'],
+    ]) {
+      const { status, body } = await get(path)
+      eq([status, body.error?.code], [400, code], path)
+    }
+  })
+  await withApp(undefined, async (get) => {
+    eq((await get(`/farmers/${BOB}/history`)).body.error.code, 'INDEX_UNAVAILABLE', 'no index')
+  })
+})
+
 // ---------- reading events from the real RPC's wire format ----------
 // A fake Stellar RPC that answers getEvents and getHealth, so the adapter that decodes events
 // is tested against the shapes the network really sends (including paging by cursor).
@@ -397,10 +483,11 @@ const topic = (name, id) => [nativeToScVal(name, { type: 'symbol' }), nativeToSc
 const toid = (ledger) => `${(BigInt(ledger) << 32n).toString().padStart(19, '0')}-0000000001`
 // The real RPC leaves `inSuccessfulContractCall` out of events (found by running against testnet),
 // so events here omit it too, except the one that must be treated as failed.
-const rawEvent = (ledger, name, id, ok) => ({
+const split = (farmer, buyer) => nativeToScVal({ farmer_amount: farmer, buyer_amount: buyer }, { type: { farmer_amount: ['symbol', 'i128'], buyer_amount: ['symbol', 'i128'] } })
+const rawEvent = (ledger, name, id, ok, value = nativeToScVal(null)) => ({
   type: 'contract', ledger, ledgerClosedAt: '2026-11-02T00:00:00Z', transactionIndex: 1, operationIndex: 0,
   ...(ok === undefined ? {} : { inSuccessfulContractCall: ok }), txHash: 'a'.repeat(64), id: toid(ledger), contractId: 'CDKKY5RXPHH7Y56HTVF6Y3NUWAA54ZIU6AU2HGYMWXDR7IKU7EWSA5GS',
-  topic: topic(name, id), value: nativeToScVal(null).toXDR('base64'),
+  topic: topic(name, id), value: value.toXDR('base64'),
 })
 
 await check('the event reader decodes the network\'s events and pages until caught up', async () => {
@@ -425,7 +512,12 @@ await check('the event reader decodes the network\'s events and pages until caug
         return reply({ ...base, cursor: toid(450), events: [rawEvent(400, 'status_changed', 9), rawEvent(401, 'status_changed', 10, false)] })
       }
       // Last page: a short one that reaches the newest ledger.
-      return reply({ ...base, cursor: toid(500), events: [rawEvent(499, 'status_changed', 7)] })
+      return reply({ ...base, cursor: toid(500), events: [
+        rawEvent(499, 'status_changed', 7),
+        rawEvent(499, 'dispute_resolved', 7, undefined, split(250_000_000n, 750_000_000n)),
+        rawEvent(499, 'dispute_resolved', 8), // no data: not what the contract emits, so skipped
+        rawEvent(499, 'dispute_resolved', 9, false, split(1n, 1n)), // from a failed call
+      ] })
     })
   })
   await new Promise((r) => rpc.listen(0, '127.0.0.1', r))
@@ -441,8 +533,10 @@ await check('the event reader decodes the network\'s events and pages until caug
     eq(second.orderIds, [9n], 'page 2 ids (an event marked as a failed call is ignored; one with no flag counts)')
     eq(second.caughtUp, false, 'still not at the newest ledger')
 
-    const third = await service.orderEvents({ cursor: second.cursor }, 2)
+    eq(first.settlements, [], 'a page without a dispute settlement has none')
+    const third = await service.orderEvents({ cursor: second.cursor }, 10)
     eq(third.orderIds, [7n], 'page 3 ids')
+    eq(third.settlements, [{ orderId: '7', farmerAmount: '25', buyerAmount: '75' }], 'the split is decoded (USDC, 7 decimals); an event with no data or from a failed call is skipped')
     eq(third.caughtUp, true, 'a short page that reaches the newest ledger is the end')
     eq([requests[0].startLedger, requests[0].pagination?.cursor], [200, undefined], 'the first request starts from a ledger')
     eq([requests[1].startLedger, requests[1].pagination.cursor], [undefined, first.cursor], 'later requests continue from the cursor')

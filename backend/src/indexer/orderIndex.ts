@@ -1,13 +1,16 @@
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { Order, OrderStatus } from '../stellar/escrow.js'
+import type { Order, OrderStatus, Settlement } from '../stellar/escrow.js'
 
 export type Role = 'buyer' | 'farmer' | 'arbiter'
 export type IndexedOrder = Order & { role: Role }
 
 /** Orders in these states can never change again, so they never need re-reading. */
 const TERMINAL: OrderStatus[] = ['Released', 'Refunded', 'Resolved']
+
+/** An order seen from its farmer; `settledToFarmer` is set only for a settled dispute whose split is known. */
+export type FarmerOrder = Order & { settledToFarmer: string | null }
 
 const CONTRACT_KEY = 'contract_id'
 
@@ -35,6 +38,11 @@ export class OrderIndex {
       CREATE INDEX IF NOT EXISTS orders_buyer   ON orders (buyer);
       CREATE INDEX IF NOT EXISTS orders_farmer  ON orders (farmer);
       CREATE INDEX IF NOT EXISTS orders_arbiter ON orders (arbiter);
+      CREATE TABLE IF NOT EXISTS settlements (
+        order_id      INTEGER PRIMARY KEY,
+        farmer_amount TEXT NOT NULL,
+        buyer_amount  TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `)
   }
@@ -50,7 +58,7 @@ export class OrderIndex {
     const dropped = this.count()
     this.db.exec('BEGIN')
     try {
-      this.db.exec('DELETE FROM orders; DELETE FROM meta')
+      this.db.exec('DELETE FROM orders; DELETE FROM settlements; DELETE FROM meta')
       this.setMeta(CONTRACT_KEY, contractId)
       this.db.exec('COMMIT')
     } catch (err) {
@@ -68,6 +76,27 @@ export class OrderIndex {
          ON CONFLICT (id) DO UPDATE SET status = excluded.status, json = excluded.json`,
       )
       .run(Number(order.id), order.buyer, order.farmer, order.arbiter, order.status, JSON.stringify(order))
+  }
+
+  /** Records how a dispute was paid out. Seeing the same event again changes nothing. */
+  recordSettlement(settlement: Settlement): void {
+    this.db
+      .prepare(
+        `INSERT INTO settlements (order_id, farmer_amount, buyer_amount) VALUES (?, ?, ?)
+         ON CONFLICT (order_id) DO UPDATE SET farmer_amount = excluded.farmer_amount, buyer_amount = excluded.buyer_amount`,
+      )
+      .run(Number(settlement.orderId), settlement.farmerAmount, settlement.buyerAmount)
+  }
+
+  /** Every order this account is the farmer of, newest first, with how its dispute was split if known. */
+  farmerOrders(farmer: string): FarmerOrder[] {
+    const rows = this.db
+      .prepare(
+        `SELECT o.json AS json, s.farmer_amount AS farmerAmount FROM orders o
+         LEFT JOIN settlements s ON s.order_id = o.id WHERE o.farmer = ? ORDER BY o.id DESC`,
+      )
+      .all(farmer) as { json: string; farmerAmount: string | null }[]
+    return rows.map((row) => ({ ...(JSON.parse(row.json) as Order), settledToFarmer: row.farmerAmount }))
   }
 
   get(id: number): Order | undefined {
