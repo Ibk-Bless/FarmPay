@@ -703,6 +703,57 @@ impl Setup<'_> {
         );
     }
 
+    /// The two events of a creation: the `Funded` status, then everything the order was made with.
+    fn assert_created(&self, id: u64) {
+        let status = StatusChanged {
+            order_id: id,
+            status: OrderStatus::Funded,
+        };
+        let created = OrderCreated {
+            order_id: id,
+            buyer: self.buyer.clone(),
+            farmer: self.farmer.clone(),
+            arbiter: self.arbiter.clone(),
+            amount: AMOUNT,
+            delivery_deadline: DELIVERY_DEADLINE,
+            review_window: REVIEW_WINDOW,
+            dispute_window: DISPUTE_WINDOW,
+        };
+        assert_eq!(
+            self.env
+                .events()
+                .all()
+                .filter_by_contract(&self.client.address),
+            [
+                status.to_xdr(&self.env, &self.client.address),
+                created.to_xdr(&self.env, &self.client.address),
+            ]
+        );
+    }
+
+    /// The two events of a settled dispute: the `Resolved` status, then who got what.
+    fn assert_settled(&self, id: u64, farmer_amount: i128, buyer_amount: i128) {
+        let status = StatusChanged {
+            order_id: id,
+            status: OrderStatus::Resolved,
+        };
+        let settled = DisputeResolved {
+            order_id: id,
+            farmer_amount,
+            buyer_amount,
+        };
+        assert_eq!(
+            self.env
+                .events()
+                .all()
+                .filter_by_contract(&self.client.address),
+            [
+                status.to_xdr(&self.env, &self.client.address),
+                settled.to_xdr(&self.env, &self.client.address),
+            ]
+        );
+    }
+
     fn assert_no_events(&self) {
         let none: [soroban_sdk::xdr::ContractEvent; 0] = [];
         assert_eq!(
@@ -719,7 +770,7 @@ impl Setup<'_> {
 fn every_transition_on_the_happy_path_emits_one_status_change() {
     let s = setup();
     let id = s.create();
-    s.assert_status(id, OrderStatus::Funded);
+    s.assert_created(id);
     s.client.accept_order(&id);
     s.assert_status(id, OrderStatus::Accepted);
     s.client.mark_delivered(&id);
@@ -768,7 +819,7 @@ fn opening_a_dispute_emits_the_status_then_the_reason() {
     );
 
     s.client.resolve_dispute(&id, &(AMOUNT / 4));
-    s.assert_status(id, OrderStatus::Resolved);
+    s.assert_settled(id, AMOUNT / 4, AMOUNT - AMOUNT / 4);
 }
 
 #[test]
@@ -781,7 +832,120 @@ fn settling_an_unanswered_dispute_emits_resolved() {
         .ledger()
         .set_timestamp(s.client.get_order(&id).dispute_deadline + 1);
     s.client.expire_dispute(&id);
-    s.assert_status(id, OrderStatus::Resolved);
+    // Nobody ruled, so the default split: half to the farmer, the rest to the buyer.
+    s.assert_settled(id, AMOUNT / 2, AMOUNT - AMOUNT / 2);
+}
+
+#[test]
+fn the_split_in_the_event_is_what_was_paid_out() {
+    // Ruling for everyone from 0% to 100%, and the default split of an odd amount: in every case
+    // the event must match the balances, and the two parts must add up to the order.
+    for farmer_share in [0, 1, AMOUNT / 3, AMOUNT - 1, AMOUNT] {
+        let s = setup();
+        let id = s.delivered();
+        s.client
+            .open_dispute(&id, &String::from_str(&s.env, "Short"));
+        let (farmer_before, buyer_before) = (s.token.balance(&s.farmer), s.token.balance(&s.buyer));
+        s.client.resolve_dispute(&id, &farmer_share);
+        s.assert_settled(id, farmer_share, AMOUNT - farmer_share);
+        assert_eq!(s.token.balance(&s.farmer) - farmer_before, farmer_share);
+        assert_eq!(
+            s.token.balance(&s.buyer) - buyer_before,
+            AMOUNT - farmer_share
+        );
+    }
+
+    let s = setup();
+    let id = s.delivered();
+    s.client
+        .open_dispute(&id, &String::from_str(&s.env, "Short"));
+    s.env
+        .ledger()
+        .set_timestamp(s.client.get_order(&id).dispute_deadline + 1);
+    s.client.expire_dispute(&id);
+    // Read the events before the balance: asking the token for a balance is an invocation too.
+    s.assert_settled(id, AMOUNT / 2, AMOUNT - AMOUNT / 2);
+    assert_eq!(s.token.balance(&s.farmer), AMOUNT / 2);
+}
+
+#[test]
+fn a_rejected_ruling_emits_no_settlement() {
+    let s = setup();
+    let id = s.delivered();
+    s.client
+        .open_dispute(&id, &String::from_str(&s.env, "Short"));
+    assert_eq!(
+        s.client.try_resolve_dispute(&id, &(AMOUNT + 1)),
+        Err(Ok(Error::InvalidSplit))
+    );
+    s.assert_no_events();
+    assert_eq!(s.client.try_expire_dispute(&id), Err(Ok(Error::TooEarly)));
+    s.assert_no_events();
+}
+
+#[test]
+fn orders_created_and_settled_are_announced_with_their_data_on_the_wire() {
+    // What watchers read from the network, spelled out: the topics, and each field by name.
+    let s = setup();
+    let id = s.create();
+    let key = |name: &str| xdr::ScVal::Symbol(xdr::ScSymbol(name.try_into().unwrap()));
+    let body = |event: &xdr::ContractEvent| match &event.body {
+        xdr::ContractEventBody::V0(body) => body.clone(),
+    };
+    let field = |event: &xdr::ContractEventV0, name: &str| match &event.data {
+        xdr::ScVal::Map(Some(map)) => map
+            .iter()
+            .find(|entry| entry.key == key(name))
+            .map(|entry| entry.val.clone()),
+        other => panic!("event data is not a map: {other:?}"),
+    };
+    let address = |a: &Address| xdr::ScVal::from(a);
+    let i128_of = |n: i128| {
+        xdr::ScVal::I128(xdr::Int128Parts {
+            hi: (n >> 64) as i64,
+            lo: n as u64,
+        })
+    };
+
+    let events = s.env.events().all().filter_by_contract(&s.client.address);
+    let created = body(&events.events()[1]);
+    assert_eq!(
+        created.topics.as_slice(),
+        [key("order_created"), xdr::ScVal::U64(id)]
+    );
+    assert_eq!(field(&created, "buyer"), Some(address(&s.buyer)));
+    assert_eq!(field(&created, "farmer"), Some(address(&s.farmer)));
+    assert_eq!(field(&created, "arbiter"), Some(address(&s.arbiter)));
+    assert_eq!(field(&created, "amount"), Some(i128_of(AMOUNT)));
+    assert_eq!(
+        field(&created, "delivery_deadline"),
+        Some(xdr::ScVal::U64(DELIVERY_DEADLINE))
+    );
+    assert_eq!(
+        field(&created, "review_window"),
+        Some(xdr::ScVal::U64(REVIEW_WINDOW))
+    );
+    assert_eq!(
+        field(&created, "dispute_window"),
+        Some(xdr::ScVal::U64(DISPUTE_WINDOW))
+    );
+
+    s.client.accept_order(&id);
+    s.client.mark_delivered(&id);
+    s.client
+        .open_dispute(&id, &String::from_str(&s.env, "Short"));
+    s.client.resolve_dispute(&id, &(AMOUNT / 4));
+    let events = s.env.events().all().filter_by_contract(&s.client.address);
+    let settled = body(&events.events()[1]);
+    assert_eq!(
+        settled.topics.as_slice(),
+        [key("dispute_resolved"), xdr::ScVal::U64(id)]
+    );
+    assert_eq!(field(&settled, "farmer_amount"), Some(i128_of(AMOUNT / 4)));
+    assert_eq!(
+        field(&settled, "buyer_amount"),
+        Some(i128_of(AMOUNT - AMOUNT / 4))
+    );
 }
 
 #[test]

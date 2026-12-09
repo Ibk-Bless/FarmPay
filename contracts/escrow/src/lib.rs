@@ -106,6 +106,34 @@ pub struct DisputeOpened {
     pub reason: String,
 }
 
+/// Emitted by `create_order` after the `status_changed` for `Funded`. It carries everything the
+/// order was created with, so a watcher learns the parties and terms without a `get_order` call.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OrderCreated {
+    #[topic]
+    pub order_id: u64,
+    pub buyer: Address,
+    pub farmer: Address,
+    pub arbiter: Address,
+    pub amount: i128,
+    pub delivery_deadline: u64,
+    pub review_window: u64,
+    pub dispute_window: u64,
+}
+
+/// Emitted when a dispute is settled, after the `status_changed` for `Resolved`: by the arbiter's
+/// ruling, or by anyone once the dispute deadline has passed (then `farmer_amount` is half of the
+/// order). The order does not store the split, so this is where a watcher can read it.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisputeResolved {
+    #[topic]
+    pub order_id: u64,
+    pub farmer_amount: i128,
+    pub buyer_amount: i128,
+}
+
 #[contract]
 pub struct FarmPayEscrow;
 
@@ -162,6 +190,17 @@ impl FarmPayEscrow {
             status: OrderStatus::Funded,
         };
         save(&env, &order);
+        OrderCreated {
+            order_id: id,
+            buyer: order.buyer,
+            farmer: order.farmer,
+            arbiter: order.arbiter,
+            amount,
+            delivery_deadline,
+            review_window,
+            dispute_window,
+        }
+        .publish(&env);
         Ok(id)
     }
 
@@ -373,6 +412,12 @@ fn settle(env: &Env, order: &mut Order, farmer_amount: i128) {
 
     order.status = OrderStatus::Resolved;
     save(env, order);
+    DisputeResolved {
+        order_id: order.id,
+        farmer_amount,
+        buyer_amount,
+    }
+    .publish(env);
 }
 
 fn release_to_farmer(env: &Env, order: &mut Order) {

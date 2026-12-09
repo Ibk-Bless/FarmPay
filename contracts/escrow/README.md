@@ -118,6 +118,8 @@ A split limits either side's loss to half, so both have a reason to make sure th
 |---|---|---|---|
 | `status_changed` | `status_changed`, order id (`u64`) | `status`: the new `OrderStatus` | once per transition, including creation |
 | `dispute_opened` | `dispute_opened`, order id (`u64`) | `reason`: the buyer's text | after the `status_changed` for `Disputed` |
+| `order_created` | `order_created`, order id (`u64`) | `buyer`, `farmer`, `arbiter`, `amount`, `delivery_deadline`, `review_window`, `dispute_window` | after the `status_changed` for `Funded` |
+| `dispute_resolved` | `dispute_resolved`, order id (`u64`) | `farmer_amount`, `buyer_amount`: what each side was paid | after the `status_changed` for `Resolved`, for an arbiter's ruling and for the default split alike |
 
 A rejected call emits nothing. The backend's order index watches `status_changed` to know which orders to read again. These names, topics and the order of events are covered by tests in `src/test.rs`, so changing them is a breaking change for watchers.
 
