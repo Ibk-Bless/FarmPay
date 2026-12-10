@@ -95,3 +95,35 @@ test('a buyer does not get that link on their dashboard', async ({ openAs }) => 
   await expect(page.getByRole('heading', { name: 'Buyer dashboard' })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Your delivery history' })).toHaveCount(0)
 })
+
+test('a buyer sees the farmer\'s record while creating an order', async ({ openAs, api }) => {
+  api.seed({ status: 'Released' })
+  api.seed({ status: 'Released' })
+  api.seed({ status: 'Resolved' })
+  api.seed({ status: 'Accepted' })
+  const page = await openAs('buyer', '/order/create')
+  await page.getByLabel("Farmer's address").fill(ACCOUNTS.farmer)
+  await expect(page.getByText('2 delivered and paid, 1 settled dispute, 1 in progress (of 4 orders).')).toBeVisible()
+  await page.getByRole('link', { name: 'See their delivery history' }).click()
+  await expect(page).toHaveURL(new RegExp(`/farmer/${ACCOUNTS.farmer}/profile$`))
+})
+
+test('a farmer nobody has ordered from yet is said to be new, and a failed lookup stays silent', async ({ openAs, api }) => {
+  const page = await openAs('buyer', '/order/create')
+  await page.getByLabel("Farmer's address").fill(ACCOUNTS.stranger)
+  await expect(page.getByText('No orders have been placed with this farmer yet.')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'See their delivery history' })).toHaveCount(0)
+
+  api.historyFailure = { status: 503, code: 'INDEX_UNAVAILABLE' }
+  await page.getByLabel("Farmer's address").fill(ACCOUNTS.farmer)
+  await expect(page.locator('#farmer-note')).toBeEmpty()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+test('while the server is still loading, no record is claimed for the farmer', async ({ openAs, api }) => {
+  api.historySynced = false
+  const page = await openAs('buyer', '/order/create')
+  await page.getByLabel("Farmer's address").fill(ACCOUNTS.farmer)
+  await expect.poll(() => api.historyCalls).toBeGreaterThan(0)
+  await expect(page.locator('#farmer-note')).toBeEmpty()
+})

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import AppHeader from '../components/AppHeader'
 import WalletButton from '../components/WalletButton'
-import { api } from '../lib/api'
+import { api, type FarmerHistory } from '../lib/api'
+import { describeRecord } from '../lib/farmerRecord'
 import { useWallet } from '../wallet/context'
 import { DEMO_ACCOUNTS } from '../demo/accounts'
 import { isDemo } from '../lib/mode'
@@ -59,6 +60,22 @@ export default function OrderCreation() {
       current = false
     }
   }, [status, address])
+
+  // The farmer's track record, so the buyer is not paying a stranger blind. Only a hint: if it can't
+  // be read (or the server is still loading), say nothing and let the order go ahead.
+  const [record, setRecord] = useState<FarmerHistory | null>(null)
+  useEffect(() => {
+    setRecord(null)
+    if (!ACCOUNT_PATTERN.test(farmer)) return
+    let current = true
+    api.getFarmerHistory(farmer).then(
+      (value) => current && value.synced && setRecord(value),
+      () => {},
+    )
+    return () => {
+      current = false
+    }
+  }, [farmer])
 
   function validate(): string | null {
     if (!ACCOUNT_PATTERN.test(farmer)) return "Enter the farmer's Stellar address (starts with G)."
@@ -127,7 +144,19 @@ export default function OrderCreation() {
                 Farmer's address
               </label>
               <input id="farmer" className={`${input} font-mono text-sm`} placeholder="G…" value={farmer}
-                onChange={(e) => setFarmer(e.target.value.trim())} />
+                aria-describedby="farmer-note" onChange={(e) => setFarmer(e.target.value.trim())} />
+              <p id="farmer-note" role="status" className="mt-1 text-sm text-gray-600">
+                {record && (
+                  <>
+                    {describeRecord(record.summary)}{' '}
+                    {record.summary.orders > 0 && (
+                      <Link to={`/farmer/${farmer}/profile`} className="text-green-800 underline underline-offset-4">
+                        See their delivery history
+                      </Link>
+                    )}
+                  </>
+                )}
+              </p>
             </div>
 
             <div>
