@@ -3,6 +3,7 @@ import { StrKey, nativeToScVal, type xdr } from '@stellar/stellar-sdk'
 import { EscrowError, EscrowService, type Order, parseUsdc } from '../stellar/escrow.js'
 import type { Indexer } from '../indexer/indexer.js'
 import { farmerHistory } from '../indexer/history.js'
+import { parseDetails } from '../orderDetails.js'
 
 type Role = 'buyer' | 'farmer' | 'arbiter'
 
@@ -49,6 +50,15 @@ const ACTIONS: Record<string, ActionSpec> = {
 export function ordersRouter(escrow: EscrowService, indexer?: Indexer): Router {
   const router = Router()
 
+  /** Order details are optional, but if sent there must be somewhere to keep them. */
+  const readDetails = (body: Record<string, unknown>) => {
+    const details = parseDetails(body.details)
+    if (details && !indexer) {
+      throw new EscrowError('INDEX_UNAVAILABLE', 'Order details cannot be stored: the order index is not running', 503)
+    }
+    return details
+  }
+
   router.post(
     '/orders',
     handle(async (req, res) => {
@@ -89,6 +99,8 @@ export function ordersRouter(escrow: EscrowService, indexer?: Indexer): Router {
       const amount = parseUsdc(requireString(body, 'amount'))
       // The contract refuses an empty order; say so here, without an RPC call to find out.
       if (amount <= 0n) throw new EscrowError('INVALID_AMOUNT', 'amount must be greater than 0')
+      // Not part of the transaction; checked now so a mistake shows before anything is signed.
+      readDetails(body)
 
       const xdr = await escrow.buildCreateOrder({
         buyer: requireAccount(body, 'buyer'),
@@ -155,7 +167,9 @@ export function ordersRouter(escrow: EscrowService, indexer?: Indexer): Router {
   router.get(
     '/orders/:orderId',
     handle(async (req, res) => {
-      res.json(await escrow.getOrder(parseOrderId(req.params.orderId)))
+      const order = await escrow.getOrder(parseOrderId(req.params.orderId))
+      const details = indexer?.index.details(escrow.contractId, order.id)
+      res.json({ ...order, ...(details && { details }) })
     }),
   )
 
@@ -183,10 +197,30 @@ export function ordersRouter(escrow: EscrowService, indexer?: Indexer): Router {
   router.post(
     '/transactions',
     handle(async (req, res) => {
-      const { hash, returnValue } = await escrow.submit(requireString(requireObject(req.body), 'signedXdr'))
+      const body = requireObject(req.body)
+      const signedXdr = requireString(body, 'signedXdr')
+      // Before submitting: bad details must not turn up after the money has moved.
+      const details = readDetails(body)
+      const { hash, returnValue, first } = await escrow.submit(signedXdr)
       // create_order returns the new order id; other methods return nothing.
       const orderId = typeof returnValue === 'bigint' ? returnValue.toString() : undefined
-      res.json({ hash, ...(orderId && { orderId }) })
+
+      // Details are accepted only with the first submission of the transaction that created the
+      // order, so only someone holding the buyer's signature before it was public can set them.
+      let detailsSaved: boolean | undefined
+      if (details && orderId) {
+        detailsSaved = false
+        if (first) {
+          try {
+            indexer!.index.saveDetails(escrow.contractId, orderId, details)
+            detailsSaved = true
+          } catch (err) {
+            // The order exists and the money is locked; failing the request now would be wrong.
+            console.error(JSON.stringify({ requestId: res.locals.requestId, error: `order details not saved: ${String(err)}` }))
+          }
+        }
+      }
+      res.json({ hash, ...(orderId && { orderId }), ...(detailsSaved !== undefined && { detailsSaved }) })
     }),
   )
 

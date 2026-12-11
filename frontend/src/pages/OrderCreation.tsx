@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import AppHeader from '../components/AppHeader'
 import WalletButton from '../components/WalletButton'
-import { api, type FarmerHistory } from '../lib/api'
+import { api, type FarmerHistory, type OrderDetails } from '../lib/api'
 import { describeRecord } from '../lib/farmerRecord'
 import { useWallet } from '../wallet/context'
 import { DEMO_ACCOUNTS } from '../demo/accounts'
@@ -46,6 +46,10 @@ export default function OrderCreation() {
   const [reviewWindowHours, setReviewWindowHours] = useState(72)
   const [disputeWindowDays, setDisputeWindowDays] = useState(7)
   const [formError, setFormError] = useState<string | null>(null)
+  const [crop, setCrop] = useState('')
+  const [quantity, setQuantity] = useState('')
+  const [unit, setUnit] = useState('')
+  const [notes, setNotes] = useState('')
   // The buyer's USDC, so a shortfall shows before signing. Only a hint: if it can't be read, say nothing.
   const [balance, setBalance] = useState<string | null>(null)
   useEffect(() => {
@@ -84,6 +88,10 @@ export default function OrderCreation() {
       return 'You, the farmer and the cooperative must be three different accounts.'
     }
     if (!/^\d+(\.\d{1,7})?$/.test(amount) || Number(amount) <= 0) return 'Enter a positive USDC amount.'
+    if (quantity.trim() && (!/^\d{1,9}(\.\d{1,3})?$/.test(quantity.trim()) || Number(quantity) <= 0)) {
+      return 'Enter the quantity as a positive number, with up to 3 decimals.'
+    }
+    if (unit.trim() && !quantity.trim()) return 'Enter a quantity to go with the unit.'
     return null
   }
 
@@ -98,19 +106,26 @@ export default function OrderCreation() {
 
     // Deadline is the end of the chosen day in the buyer's local time.
     const deadline = new Date(`${deliveryDate}T23:59:59`)
-    const result = await run(() =>
-      api.buildCreateOrder({
-        buyer: address,
-        farmer,
-        arbiter,
-        amount,
-        deliveryDeadline: deadline.toISOString(),
-        reviewWindowHours,
-        disputeWindowDays,
-      }),
+    const filled = Object.entries({ crop, quantity, unit, notes })
+      .map(([key, value]) => [key, value.trim()])
+      .filter(([, value]) => value)
+    const details: OrderDetails | undefined = filled.length > 0 ? Object.fromEntries(filled) : undefined
+    const result = await run(
+      () =>
+        api.buildCreateOrder({
+          buyer: address,
+          farmer,
+          arbiter,
+          amount,
+          deliveryDeadline: deadline.toISOString(),
+          reviewWindowHours,
+          disputeWindowDays,
+          details,
+        }),
+      details,
     )
     if (result?.orderId) {
-      navigate(`/order/${result.orderId}`, { state: { txHash: result.hash } })
+      navigate(`/order/${result.orderId}`, { state: { txHash: result.hash, detailsLost: result.detailsSaved === false } })
     } else {
       // The submit button was disabled while running, which drops keyboard focus. Put it back
       // once the button is enabled again so the user can read the error and retry.
@@ -166,6 +181,37 @@ export default function OrderCreation() {
               <input id="arbiter" className={`${input} font-mono text-sm`} placeholder="G…" value={arbiter}
                 onChange={(e) => setArbiter(e.target.value.trim())} />
             </div>
+
+            <fieldset className="space-y-3">
+              <legend className="text-sm font-medium text-gray-700">
+                What is the order for? <span className="font-normal text-gray-500">(optional)</span>
+              </legend>
+              <p id="details-note" className="text-xs text-gray-500">
+                Saved by FarmPay, not on the blockchain. Anyone who opens the order can read it.
+              </p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="col-span-2">
+                  <label className="block text-sm text-gray-700 mb-1" htmlFor="crop">Crop</label>
+                  <input id="crop" className={input} maxLength={60} placeholder="Maize" value={crop}
+                    aria-describedby="details-note" onChange={(e) => setCrop(e.target.value)} />
+                </div>
+                <div>
+                  <label className="block text-sm text-gray-700 mb-1" htmlFor="quantity">Quantity</label>
+                  <input id="quantity" className={input} inputMode="decimal" placeholder="200" value={quantity}
+                    onChange={(e) => setQuantity(e.target.value)} />
+                </div>
+                <div>
+                  <label className="block text-sm text-gray-700 mb-1" htmlFor="unit">Unit</label>
+                  <input id="unit" className={input} maxLength={20} placeholder="kg" value={unit}
+                    onChange={(e) => setUnit(e.target.value)} />
+                </div>
+              </div>
+              <div>
+                <label className="block text-sm text-gray-700 mb-1" htmlFor="notes">Notes</label>
+                <textarea id="notes" rows={2} className={input} maxLength={500} placeholder="e.g. dried, in 50kg sacks"
+                  value={notes} onChange={(e) => setNotes(e.target.value)} />
+              </div>
+            </fieldset>
 
             <div className="grid sm:grid-cols-2 gap-5">
               <div>

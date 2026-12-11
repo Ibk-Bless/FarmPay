@@ -22,6 +22,7 @@ Requests that break a limit are rejected with a `400` before anything is sent to
 | `reviewWindowHours` | Whole **number** (not a string) from 1 to 8,760 (one year) |
 | `disputeWindowDays` | Optional whole **number** from 1 to 30 (default 7): how long the cooperative has to rule once a dispute is opened. After that, anyone can settle it with an even split |
 | `reason` | Non-empty string, at most 500 characters (it is stored on-chain) |
+| `details` | Optional object, see [Order details](#order-details). `crop` at most 60 characters, `quantity` a positive number **as a string** with up to 3 decimals, `unit` at most 20 characters (needs a `quantity`), `notes` at most 500. No other fields |
 | `:orderId` | Positive integer within the contract's 64-bit limit |
 | Request body | A JSON object, at most 100 KB |
 
@@ -68,6 +69,18 @@ Response:
 ```
 
 After submitting, the response from `POST /transactions` includes the new `orderId`.
+
+#### Order details
+
+An order can say what it is for. Add `details` (every field optional):
+
+```json
+"details": { "crop": "maize", "quantity": "200", "unit": "kg", "notes": "Dried, in 50kg sacks" }
+```
+
+Send it **twice**: with `POST /orders`, where it is only checked so a mistake shows before anything is signed, and again with `POST /transactions` next to the signed transaction, where it is stored once the order exists on-chain.
+
+Details are kept by this server, not on-chain, and anyone who can read the order can read them. They are accepted only with the first submission of the transaction that created the order, and are never changed afterwards, so someone replaying that transaction later cannot add or replace them.
 
 ### List an account's orders
 
@@ -178,6 +191,8 @@ Timestamps are Unix seconds (ledger time). `reviewDeadline` is `0` until the far
 
 `status` is one of `Funded`, `Accepted`, `Delivered`, `Disputed`, `Released`, `Refunded` or `Resolved`.
 
+If the buyer added [order details](#order-details), the response also has a `details` object.
+
 ### Order actions
 
 **POST** `/orders/:orderId/:action`
@@ -211,6 +226,8 @@ Each action is simulated against the contract before the transaction is returned
 { "signedXdr": "AAAAAgAAAAB..." }
 ```
 
+When creating an order, `details` can be sent along (see [Order details](#order-details)). The response then has `detailsSaved`; `false` means the order was created but its details were not stored.
+
 Response:
 
 ```json
@@ -227,7 +244,7 @@ Response:
 
 | HTTP | Code | Cause |
 |---|---|---|
-| 400 | `INVALID_LIMIT`, `BAD_SIGNATURE`, `MISSING_FIELD`, `INVALID_JSON`, `INVALID_BODY`, `INVALID_REASON`, `INVALID_ADDRESS`, `INVALID_AMOUNT`, `INVALID_DEADLINE`, `INVALID_ORDER_ID`, `INVALID_PARTIES`, `INVALID_SPLIT`, `INVALID_TRANSACTION` | Bad input, including a request body that is not valid JSON |
+| 400 | `INVALID_LIMIT`, `BAD_SIGNATURE`, `MISSING_FIELD`, `INVALID_JSON`, `INVALID_BODY`, `INVALID_REASON`, `INVALID_DETAILS`, `INVALID_ADDRESS`, `INVALID_AMOUNT`, `INVALID_DEADLINE`, `INVALID_ORDER_ID`, `INVALID_PARTIES`, `INVALID_SPLIT`, `INVALID_TRANSACTION` | Bad input, including a request body that is not valid JSON |
 | 403 | `UNAUTHORIZED` | The signer isn't allowed to perform this action |
 | 404 | `ORDER_NOT_FOUND`, `ACCOUNT_NOT_FOUND`, `NOT_FOUND` | Unknown order, unfunded account, or an unknown path or action. Unknown `/api` paths return this JSON format, not an HTML page |
 | 504 | `RPC_TIMEOUT` | The Stellar RPC did not answer in time (`RPC_TIMEOUT_MS`), also after one automatic retry. Nothing was submitted, so it is safe to try again. If this happens while *submitting*, the answer is `SUBMIT_UNCERTAIN` instead, with the transaction hash |
@@ -242,7 +259,3 @@ Response:
 | 503 | `INDEX_UNAVAILABLE`, `RPC_UNAVAILABLE`, `NETWORK_BUSY` | The Stellar RPC can't be reached, or the network is busy or already has this transaction. Safe to retry after a moment |
 
 Contract error codes map one-to-one to the contract's `Error` enum. See [contracts/escrow/README.md](../contracts/escrow/README.md#errors).
-
-## Planned
-
-- Off-chain order details (crop, quantity, notes) stored alongside the on-chain order

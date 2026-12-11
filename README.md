@@ -148,6 +148,7 @@ Open http://localhost:3000, connect [Freighter](https://www.freighter.app/) on T
 - [x] Order index and `GET /api/orders?party=` (list an account's orders)
 - [x] **My orders**: buyer, farmer and cooperative dashboards that show what each order needs from you, with one-click actions
 - [x] **Farmer delivery history**: a public page and `GET /api/farmers/:address/history` showing how a farmer's orders ended and what they were paid, backed by new `order_created` and `dispute_resolved` contract events (redeploy with `./setup.sh` to get them)
+- [x] Order details: say what an order is for (crop, quantity, notes), kept off-chain and shown on the order page
 
 **v2: Real-world pilot**
 - [ ] SEP-24 anchor integration for local-currency cash-out

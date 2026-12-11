@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import type { OrderDetails } from '../orderDetails.js'
 import type { Order, OrderStatus, Settlement } from '../stellar/escrow.js'
 
 export type Role = 'buyer' | 'farmer' | 'arbiter'
@@ -17,7 +18,8 @@ const CONTRACT_KEY = 'contract_id'
 /**
  * A local, rebuildable copy of every order, so "which orders am I part of?" doesn't need a
  * chain scan. The contract stays the source of truth: delete the database and the indexer
- * rebuilds it. Uses Node's built-in SQLite, so there is no native module to install.
+ * rebuilds it. The one exception is the order details (crop, quantity, notes), which exist only
+ * here. Uses Node's built-in SQLite, so there is no native module to install.
  */
 export class OrderIndex {
   private db: DatabaseSync
@@ -42,6 +44,13 @@ export class OrderIndex {
         order_id      INTEGER PRIMARY KEY,
         farmer_amount TEXT NOT NULL,
         buyer_amount  TEXT NOT NULL
+      );
+      -- Not a cache, so keyed by contract and never dropped: order ids restart on every deployment.
+      CREATE TABLE IF NOT EXISTS order_details (
+        contract_id TEXT NOT NULL,
+        order_id    INTEGER NOT NULL,
+        json        TEXT NOT NULL,
+        PRIMARY KEY (contract_id, order_id)
       );
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `)
@@ -97,6 +106,20 @@ export class OrderIndex {
       )
       .all(farmer) as { json: string; farmerAmount: string | null }[]
     return rows.map((row) => ({ ...(JSON.parse(row.json) as Order), settledToFarmer: row.farmerAmount }))
+  }
+
+  /** Stores what an order is for. Written once: later calls for the same order change nothing. */
+  saveDetails(contractId: string, orderId: string, details: OrderDetails): void {
+    this.db
+      .prepare('INSERT OR IGNORE INTO order_details (contract_id, order_id, json) VALUES (?, ?, ?)')
+      .run(contractId, Number(orderId), JSON.stringify(details))
+  }
+
+  details(contractId: string, orderId: string): OrderDetails | undefined {
+    const row = this.db
+      .prepare('SELECT json FROM order_details WHERE contract_id = ? AND order_id = ?')
+      .get(contractId, Number(orderId)) as { json: string } | undefined
+    return row && (JSON.parse(row.json) as OrderDetails)
   }
 
   get(id: number): Order | undefined {

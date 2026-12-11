@@ -11,6 +11,7 @@ import type {
   ListedOrder,
   Order,
   OrderAction,
+  OrderDetails,
   OrderList,
   OrderStatus,
   SubmitResult,
@@ -20,7 +21,7 @@ import { clock } from '../lib/clock'
 import { DEMO_ACCOUNTS } from './accounts'
 
 // Bumped when the shape of a stored order changes, so an old browser session starts fresh.
-const STORAGE_KEY = 'farmpay:demo:v3'
+const STORAGE_KEY = 'farmpay:demo:v4'
 const DAY = 24 * 60 * 60
 const MAX_REVIEW_WINDOW_HOURS = 24 * 365
 const MIN_DISPUTE_WINDOW_DAYS = 1
@@ -60,7 +61,12 @@ function seed(): DemoState {
     orders: [
       order({ id: '1', amount: '125.5', status: 'Released', deliveryDeadline: t - 6 * DAY, reviewDeadline: t - 2 * DAY }),
       order({ id: '2', amount: '300', status: 'Resolved', deliveryDeadline: t - 5 * DAY, reviewDeadline: t - 4 * DAY, disputeDeadline: t + 2 * DAY }),
-      order({ id: '3', amount: '1840.5', status: 'Funded' }),
+      order({
+        id: '3',
+        amount: '1840.5',
+        status: 'Funded',
+        details: { crop: 'maize', quantity: '4', unit: 'tonnes', notes: 'Dried, in 50kg sacks.' },
+      }),
     ],
   }
 }
@@ -300,7 +306,7 @@ export const demoApi = {
     return issue({ kind: 'action', orderId: id, action, body })
   },
 
-  async submit(signedXdr: string): Promise<SubmitResult> {
+  async submit(signedXdr: string, details?: OrderDetails): Promise<SubmitResult> {
     await delay()
     const tx = pending.get(signedXdr)
     if (!tx) throw new ApiError('INVALID_TRANSACTION', 'Unknown transaction')
@@ -320,10 +326,11 @@ export const demoApi = {
         disputeWindow: (input.disputeWindowDays ?? DEFAULT_DISPUTE_WINDOW_DAYS) * DAY,
         disputeDeadline: 0,
         status: 'Funded',
+        ...(details && { details }),
       }
       state().orders.push(order)
       save()
-      return { hash: fakeHash(), orderId: order.id }
+      return { hash: fakeHash(), orderId: order.id, ...(details && { detailsSaved: true }) }
     }
 
     // The state may have changed between building and submitting; check again, like the chain.

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLocation, useParams } from 'react-router-dom'
 import { CheckCircle, Circle, Copy, XCircle } from 'lucide-react'
 import AppHeader from '../components/AppHeader'
-import { api, errorMessage, type Order, type OrderAction, type OrderStatus } from '../lib/api'
+import { api, errorMessage, type Order, type OrderAction, type OrderDetails, type OrderStatus } from '../lib/api'
 import { formatDate, formatUsdc, shortAddress, timeLeft } from '../lib/format'
 import { useNow } from '../lib/clock'
 import { useWallet } from '../wallet/context'
@@ -28,7 +28,8 @@ const HAPPY_PATH: OrderStatus[] = ['Funded', 'Accepted', 'Delivered', 'Released'
 export default function OrderDetail() {
   const { orderId = '' } = useParams()
   // An order just created arrives here with the hash of its transaction.
-  const created = (useLocation().state as { txHash?: string } | null)?.txHash
+  const arrival = useLocation().state as { txHash?: string; detailsLost?: boolean } | null
+  const created = arrival?.txHash
   const { address, wrongNetwork } = useWallet()
   const { run, step, busy, error } = useTransaction()
 
@@ -180,6 +181,13 @@ export default function OrderDetail() {
           ? 'The cooperative did not rule in time. Anyone can now settle the dispute: the funds are split evenly between farmer and buyer.'
           : STATUS_TEXT[order.status]}
       </p>
+
+      {arrival?.detailsLost && (
+        <p role="alert" className="mt-4 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3">
+          Your order was created and the funds are locked, but its description could not be saved.
+        </p>
+      )}
+      {order.details && <Details details={order.details} />}
 
       <dl className="mt-6 grid sm:grid-cols-2 gap-4 bg-white border border-gray-200 rounded-xl p-6 text-sm">
         <Party label="Buyer" value={order.buyer} you={role === 'buyer'} />
@@ -364,5 +372,19 @@ function ActionButton({
       className={`${styles} w-full sm:w-auto px-5 py-2.5 rounded-lg font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed`}>
       {children}
     </button>
+  )
+}
+
+/** What the buyer said the order is for. Not part of the on-chain agreement, and labelled so. */
+function Details({ details }: { details: OrderDetails }) {
+  const { crop, quantity, unit, notes } = details
+  const what = [quantity, unit, crop].filter(Boolean).join(' ')
+  return (
+    <section aria-labelledby="details-heading" className="mt-6 bg-white border border-gray-200 rounded-xl p-6">
+      <h2 id="details-heading" className="font-semibold text-gray-900">What this order is for</h2>
+      {what && <p className="mt-2 text-gray-900 [overflow-wrap:anywhere]">{quantity && !crop ? `Quantity: ${what}` : what}</p>}
+      {notes && <p className="mt-2 text-gray-700 whitespace-pre-wrap [overflow-wrap:anywhere]">{notes}</p>}
+      <p className="mt-3 text-xs text-gray-500">Added by the buyer. It is not stored on the blockchain.</p>
+    </section>
   )
 }

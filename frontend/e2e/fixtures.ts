@@ -28,6 +28,7 @@ export interface MockOrder {
   disputeWindow: number
   disputeDeadline: number
   status: Status
+  details?: Record<string, string>
 }
 
 interface Built {
@@ -62,6 +63,8 @@ export class MockApi {
   /** What the farmer was paid for each settled dispute (order id -> USDC); one missing is "not recorded". */
   splits = new Map<string, string>()
   historyCalls = 0
+  /** Mimics the server creating the order but failing to store its details. */
+  detailsFail = false
   /** False mimics the server still doing its first read of the chain. */
   historySynced = true
   /** While set, every request for a farmer's history fails this way (the dev app asks twice on load). */
@@ -174,7 +177,10 @@ export class MockApi {
           reviewWindow: Number(input.reviewWindowHours) * 3600,
           disputeWindow: Number(input.disputeWindowDays ?? 7) * 86400,
         })
-        return reply(200, { hash: MOCK_HASH, orderId: order.id })
+        // Like the real server, only what arrives with the signed transaction is stored.
+        const details = body.details as Record<string, string> | undefined
+        if (details && !this.detailsFail) order.details = details
+        return reply(200, { hash: MOCK_HASH, orderId: order.id, ...(details && { detailsSaved: !this.detailsFail }) })
       }
       this.apply(this.orders.get(built.orderId!)!, built.action!)
       return reply(200, { hash: MOCK_HASH })

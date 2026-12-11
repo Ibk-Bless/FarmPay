@@ -49,6 +49,12 @@ const pages: { name: string; role: Role; path: (api: MockApi) => string; ready: 
     ready: 'Accept order',
   },
   { name: 'my orders: empty', role: 'buyer', path: () => '/buyer/dashboard', ready: 'No orders yet' },
+  {
+    name: 'order with a description',
+    role: 'farmer',
+    path: (api) => `/order/${api.seed({ details: { crop: 'maize', quantity: '200', unit: 'kg', notes: 'In sacks' } }).id}`,
+    ready: 'What this order is for',
+  },
   { name: 'order: funded (farmer)', role: 'farmer', path: (api) => `/order/${api.seed().id}`, ready: 'Accept order' },
   {
     name: 'order: accepted (farmer)',

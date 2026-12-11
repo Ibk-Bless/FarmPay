@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { api, errorMessage, type BuiltTransaction, type SubmitResult } from '../lib/api'
+import { api, errorMessage, type BuiltTransaction, type OrderDetails, type SubmitResult } from '../lib/api'
 import { useWallet } from './context'
 
 export type TxStep = 'idle' | 'building' | 'signing' | 'submitting'
@@ -11,7 +11,7 @@ export function useTransaction() {
   const [error, setError] = useState<string | null>(null)
 
   const run = useCallback(
-    async (build: () => Promise<BuiltTransaction>): Promise<SubmitResult | null> => {
+    async (build: () => Promise<BuiltTransaction>, details?: OrderDetails): Promise<SubmitResult | null> => {
       setError(null)
       try {
         setStep('building')
@@ -19,7 +19,7 @@ export function useTransaction() {
         setStep('signing')
         const signed = await sign(xdr)
         setStep('submitting')
-        return await api.submit(signed)
+        return await api.submit(signed, details)
       } catch (err) {
         setError(errorMessage(err))
         return null

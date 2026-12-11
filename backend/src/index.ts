@@ -14,8 +14,8 @@ if (!escrow) {
   console.warn('ESCROW_CONTRACT_ID is not set; order endpoints are disabled. See docs/GETTING_STARTED.md.')
 }
 
-// Keeps a local copy of every order so the API can list an account's orders. It is a cache:
-// delete the database and it is rebuilt from the chain.
+// Keeps a local copy of every order so the API can list an account's orders. The orders are a
+// cache, rebuilt from the chain if the database is deleted; the order details are not.
 const indexer = escrow
   ? new Indexer(escrow, new OrderIndex(config.indexDbPath), {
       pollMs: config.indexPollMs,

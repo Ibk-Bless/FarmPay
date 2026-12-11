@@ -15,6 +15,14 @@ export type OrderStatus =
   | 'Refunded'
   | 'Resolved'
 
+/** What an order is for. Optional, and kept by the FarmPay server rather than on-chain. */
+export interface OrderDetails {
+  crop?: string
+  quantity?: string
+  unit?: string
+  notes?: string
+}
+
 export interface Order {
   id: string
   buyer: string
@@ -27,6 +35,8 @@ export interface Order {
   disputeWindow: number
   disputeDeadline: number
   status: OrderStatus
+  /** Only when reading a single order, and only if the buyer added any. */
+  details?: OrderDetails
 }
 
 export interface CreateOrderInput {
@@ -38,6 +48,8 @@ export interface CreateOrderInput {
   reviewWindowHours: number
   /** How long the cooperative has to rule on a dispute (1 to 30; the API defaults to 7). */
   disputeWindowDays?: number
+  /** Checked when building; send the same again with the signed transaction to have them stored. */
+  details?: OrderDetails
 }
 
 export type OrderRole = 'buyer' | 'farmer' | 'arbiter'
@@ -91,6 +103,8 @@ export interface BuiltTransaction {
 export interface SubmitResult {
   hash: string
   orderId?: string
+  /** Present when details were sent: false if the order was created but they could not be stored. */
+  detailsSaved?: boolean
 }
 
 
@@ -147,8 +161,8 @@ const realApi = {
       body: JSON.stringify(body),
     }),
 
-  submit: (signedXdr: string) =>
-    request<SubmitResult>('/transactions', { method: 'POST', body: JSON.stringify({ signedXdr }) }),
+  submit: (signedXdr: string, details?: OrderDetails) =>
+    request<SubmitResult>('/transactions', { method: 'POST', body: JSON.stringify({ signedXdr, details }) }),
 }
 
 // The demo build swaps in an in-browser implementation with the same shape (src/demo/).

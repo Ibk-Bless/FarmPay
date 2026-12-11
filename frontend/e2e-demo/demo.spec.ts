@@ -269,6 +269,18 @@ test('a dispute the cooperative rules on shows its split in the history', async 
   await expect(stat(page, 'Paid out so far')).toHaveText('835.50 USDC')
 })
 
+test('a new order keeps the description the buyer gave it', async ({ page }) => {
+  await page.goto('/#/order/3')
+  await expect(page.getByRole('region', { name: 'What this order is for' })).toContainText('4 tonnes maize')
+
+  await page.goto('/#/order/create')
+  await page.getByLabel('Crop').fill('cassava')
+  await page.getByLabel('Quantity').fill('30')
+  await page.getByLabel('Unit').fill('bags')
+  await act(page, 'Lock funds and create order', 'Funds are locked')
+  await expect(page.getByRole('region', { name: 'What this order is for' })).toContainText('30 bags cassava')
+})
+
 test('a visitor without a wallet is asked to choose a role', async ({ page }) => {
   await page.goto('/#/order/create')
   await as(page, 'Visitor (no wallet)')

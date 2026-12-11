@@ -299,7 +299,11 @@ export class EscrowService {
   }
 
   /** Submit a transaction signed by the user and wait for the result. */
-  async submit(signedXdr: string): Promise<{ hash: string; returnValue: unknown }> {
+  /**
+   * Relays a signed escrow call and waits for the result. `first` is false when the network already
+   * had this transaction, which means someone is sending it again.
+   */
+  async submit(signedXdr: string): Promise<{ hash: string; returnValue: unknown; first: boolean }> {
     let tx
     try {
       tx = TransactionBuilder.fromXDR(signedXdr, this.networkPassphrase)
@@ -357,6 +361,7 @@ export class EscrowService {
     return {
       hash: sent.hash,
       returnValue: result.returnValue ? scValToNative(result.returnValue) : undefined,
+      first: sent.status === 'PENDING',
     }
   }
 

@@ -55,7 +55,8 @@ Environment variables:
 
 `GET /api/orders?party=` answers "which orders is this account part of?", which the contract cannot do on its own. The backend keeps a local copy of every order in a SQLite file and keeps it current by watching the contract's events.
 
-- **It is a cache, not a source of truth.** Delete the file and it rebuilds itself from the chain: it re-reads unfinished orders, then reads order 1, 2, 3 and so on until there isn't one. Back it up if you like, but you never have to.
+- **Orders in it are a cache, not a source of truth.** Delete the file and they are rebuilt from the chain: it re-reads unfinished orders, then reads order 1, 2, 3 and so on until there isn't one.
+- **Back it up: order details are only here.** The crop, quantity and notes a buyer adds to an order are not on-chain, so deleting the file loses them (and the dispute splits older than the RPC's events). Orders and money are unaffected.
 - **It survives downtime.** The RPC only keeps events for about 7 days. Because every start re-reads unfinished orders directly, a server that was down for longer loses nothing.
 - **Events only trigger a re-read.** When an event says an order changed, the order is read again from the contract, so a duplicate or out-of-order event is harmless.
 - **One thing is taken from events, not re-read:** how a disputed order was split (`dispute_resolved`), because the contract does not store it. It feeds `GET /api/farmers/:address/history`. A dispute settled before the index followed events, or by a contract deployed before that event existed, shows an unknown split there (and is counted separately) rather than a wrong one. Redeploy the contract (`./setup.sh`) to get the event.
@@ -115,7 +116,7 @@ ESCROW_CONTRACT_ID=C... docker compose up --build
 
 Put settings in a `.env` file next to `docker-compose.yml` instead if you prefer; `./setup.sh` writes `backend/.env`, so `cp backend/.env .env` reuses the contract it deployed. Compose passes these through (defaults as in the table above): `ESCROW_CONTRACT_ID`, `STELLAR_RPC_URL`, `STELLAR_NETWORK_PASSPHRASE`, `CORS_ORIGIN` (default `http://localhost:3000`), `TRUST_PROXY` (default `1`, because nginx sits in front), `RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW_SECONDS`, `RPC_TIMEOUT_MS`, `INDEX_POLL_MS`, `INDEX_START_LEDGER`.
 
-- The order index lives in the `index` volume, so it survives restarts. `docker compose down -v` deletes it; it is rebuilt from the chain.
+- The order index lives in the `index` volume, so it survives restarts. `docker compose down -v` deletes it: orders are rebuilt from the chain, but the [order details](API.md#order-details) buyers added are lost, so back the volume up.
 - The backend runs as an unprivileged user and has a health check on `/api/health`; the frontend only starts once it is healthy.
 - `STELLAR_NETWORK_PASSPHRASE` is also baked into the frontend at build time, so rebuild (`--build`) after changing it. Behind your own TLS-terminating proxy, publish the frontend's port 8080 and set `CORS_ORIGIN` to your public address.
 - CI builds the images, checks that the proxied API answers, and checks that every kind of response carries the [security headers](#security-headers).
