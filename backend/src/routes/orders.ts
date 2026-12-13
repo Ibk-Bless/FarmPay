@@ -127,7 +127,7 @@ export function ordersRouter(escrow: EscrowService, indexer?: Indexer): Router {
         throw new EscrowError('INVALID_LIMIT', `limit must be a whole number from 1 to ${MAX_LIST_LIMIT}`)
       }
       res.json({
-        orders: indexer.index.ordersFor(party, limit),
+        orders: indexer.index.ordersFor(party, limit, escrow.contractId),
         // Lets a client say "up to date as of ledger N", and tell loading from empty.
         indexedLedger: indexer.indexedLedger,
         synced: indexer.synced,

@@ -166,6 +166,18 @@ await check('an account sees only its orders, newest first, with its role', asyn
   eq(ix.index.ordersFor(STRANGER, 100), [], 'a stranger has none')
 })
 
+await check('the list carries each order\'s details, only for the contract they were saved under', async () => {
+  const chain = seeded()
+  const ix = indexer(chain)
+  await ix.syncOnce()
+  ix.index.saveDetails('CONTRACT_A', '2', { crop: 'maize', quantity: '4', unit: 'tonnes' })
+
+  const withDetails = ix.index.ordersFor(ALICE, 100, 'CONTRACT_A')
+  eq(withDetails.map((o) => [o.id, o.details ?? null]), [['2', { crop: 'maize', quantity: '4', unit: 'tonnes' }], ['1', null]], 'details sit on order 2 only')
+  eq(ix.index.ordersFor(ALICE, 100, 'CONTRACT_B').every((o) => !('details' in o)), true, 'another contract has none')
+  eq(ix.index.ordersFor(ALICE, 100).every((o) => !('details' in o)), true, 'no contract, no details')
+})
+
 await check('it resumes after a restart without re-reading finished orders', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'farmpay-index-'))
   try {

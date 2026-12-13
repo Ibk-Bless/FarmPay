@@ -2,6 +2,7 @@ import { useRef } from 'react'
 import { Link } from 'react-router-dom'
 import { api, type ListedOrder, type OrderAction } from '../lib/api'
 import { formatUsdc, shortAddress, timeLeft } from '../lib/format'
+import { summarizeDetails } from '../lib/orderSummary'
 import type { Step } from '../lib/orderSteps'
 import { STATUS_BADGE } from '../lib/statusBadge'
 import { useWallet } from '../wallet/context'
@@ -27,6 +28,7 @@ export default function OrderCard({ order, step, now, onDone }: OrderCardProps) 
   const link = useRef<HTMLAnchorElement>(null)
   const left = step.until ? timeLeft(step.until, now) : null
   const action = step.action
+  const what = summarizeDetails(order.details)
 
   async function perform() {
     if (!action) return
@@ -52,6 +54,7 @@ export default function OrderCard({ order, step, now, onDone }: OrderCardProps) 
           >
             Order #{order.id} · {formatUsdc(order.amount)}
           </Link>
+          {what && <p className="text-sm text-gray-900 mt-0.5 [overflow-wrap:anywhere]">{what}</p>}
           <p className="text-sm text-gray-600 mt-0.5 break-words">{counterparty(order)}</p>
         </div>
         <span className={`shrink-0 text-xs font-medium px-2 py-1 rounded ${STATUS_BADGE[order.status]}`}>{order.status}</span>

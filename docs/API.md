@@ -112,6 +112,7 @@ Every order the account takes part in (as buyer, farmer or cooperative), newest 
 ```
 
 - `limit` is a whole number from 1 to 500 (default 100)
+- An order the buyer [described](#order-details) also has a `details` object, the same one `GET /orders/:id` returns
 - `synced: false` means the index is still doing its first pass, so an empty list may only mean "not loaded yet". `indexedLedger` says how recent the data is, typically a few seconds behind the chain
 - Errors: `MISSING_FIELD` or `INVALID_ADDRESS` for `party`, `INVALID_LIMIT`, and `503 INDEX_UNAVAILABLE` if the index isn't running
 

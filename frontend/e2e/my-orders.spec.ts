@@ -154,3 +154,18 @@ test('every order links to its page', async ({ openAs, api }) => {
   await page.getByRole('link', { name: /Order #1 · 12\.50 USDC/ }).click()
   await expect(page).toHaveURL(/\/order\/1$/)
 })
+
+test('each order says what it is for, so orders can be told apart without opening them', async ({ openAs, api }) => {
+  api.seed({ amount: '10', details: { crop: 'maize', quantity: '4', unit: 'tonnes', notes: 'Dried' } })
+  api.seed({ amount: '20', details: { quantity: '12' } })
+  api.seed({ amount: '30', details: { notes: 'Pick-up at the farm gate' } })
+  api.seed({ amount: '40' })
+
+  const page = await openAs('buyer', '/buyer/dashboard')
+  const card = (n: number) => page.getByRole('listitem').filter({ hasText: `Order #${n} ` })
+  await expect(card(1)).toContainText('4 tonnes maize')
+  await expect(card(2)).toContainText('Quantity: 12')
+  await expect(card(3)).toContainText('See notes')
+  // An order with no details shows nothing extra: no placeholder.
+  await expect(card(4)).not.toContainText(/Quantity|See notes|maize/)
+})

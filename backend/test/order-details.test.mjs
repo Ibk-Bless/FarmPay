@@ -133,6 +133,16 @@ describe('order details over the API', () => {
     assert.deepEqual(res.body, { hash: 'h' })
   })
 
+  it('shows them on the account\'s order list, and leaves orders without any alone', async () => {
+    const buyer = account()
+    const order = (id) => ({ id, buyer, farmer: account(), arbiter: account(), amount: '10', status: 'Funded' })
+    index.upsert(order('7'))
+    index.upsert(order('8'))
+    await app.call('/transactions', { signedXdr: 'signed', details: DETAILS })
+    const { body } = await app.call(`/orders?party=${buyer}`)
+    assert.deepEqual(body.orders.map((o) => [o.id, o.details]), [['8', undefined], ['7', DETAILS]])
+  })
+
   it('does not show one contract\'s details on another contract\'s order of the same number', async () => {
     index.useContract('C-ONE')
     await app.call('/transactions', { signedXdr: 'signed', details: DETAILS })

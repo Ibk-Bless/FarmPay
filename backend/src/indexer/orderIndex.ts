@@ -144,15 +144,22 @@ export class OrderIndex {
     return (rows as { id: number }[]).map((r) => r.id)
   }
 
-  /** Orders the account takes part in, newest first, each tagged with the account's role. */
-  ordersFor(party: string, limit: number): IndexedOrder[] {
+  /**
+   * Orders the account takes part in, newest first, each tagged with the account's role. With
+   * `contractId`, each also carries what the buyer said it is for, if they said.
+   */
+  ordersFor(party: string, limit: number, contractId?: string): IndexedOrder[] {
     const rows = this.db
-      .prepare('SELECT json FROM orders WHERE buyer = ?1 OR farmer = ?1 OR arbiter = ?1 ORDER BY id DESC LIMIT ?2')
-      .all(party, limit) as { json: string }[]
-    return rows.map(({ json }) => {
+      .prepare(
+        `SELECT o.json AS json, d.json AS details FROM orders o
+         LEFT JOIN order_details d ON d.contract_id = ?3 AND d.order_id = o.id
+         WHERE o.buyer = ?1 OR o.farmer = ?1 OR o.arbiter = ?1 ORDER BY o.id DESC LIMIT ?2`,
+      )
+      .all(party, limit, contractId ?? null) as { json: string; details: string | null }[]
+    return rows.map(({ json, details }) => {
       const order = JSON.parse(json) as Order
       const role: Role = order.buyer === party ? 'buyer' : order.farmer === party ? 'farmer' : 'arbiter'
-      return { ...order, role }
+      return { ...order, role, ...(details && { details: JSON.parse(details) as OrderDetails }) }
     })
   }
 

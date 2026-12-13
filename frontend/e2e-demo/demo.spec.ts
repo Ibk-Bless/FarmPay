@@ -219,6 +219,12 @@ test('a farmer works through an order from the dashboard without opening it', as
   await expect(page.getByRole('heading', { name: /Completed \(3\)/ })).toBeVisible()
 })
 
+test('the demo dashboard says what the sample order is for', async ({ page }) => {
+  await page.goto('/#/farmer/dashboard')
+  await as(page, 'Farmer')
+  await expect(page.getByRole('listitem').filter({ hasText: 'Order #3 ' })).toContainText('4 tonnes maize')
+})
+
 test('after the review window the dashboard offers the farmer the claim, and skipping ahead updates it', async ({ page }) => {
   await page.goto('/#/order/3')
   await as(page, 'Farmer')
